@@ -1,0 +1,117 @@
+extends RefCounted
+# All balancing lives here: times are in seconds, prices in coins.
+
+const GRID = 16
+
+# name, storage, price, xp
+const ITEMS = {
+	"wheat": {"n": "Wheat", "s": "silo", "p": 3, "xp": 1},
+	"corn": {"n": "Corn", "s": "silo", "p": 6, "xp": 1},
+	"carrot": {"n": "Carrot", "s": "silo", "p": 9, "xp": 2},
+	"cane": {"n": "Sugarcane", "s": "silo", "p": 12, "xp": 2},
+	"potato": {"n": "Potato", "s": "silo", "p": 15, "xp": 3},
+	"pumpkin": {"n": "Pumpkin", "s": "silo", "p": 20, "xp": 4},
+	"strawberry": {"n": "Strawberry", "s": "silo", "p": 26, "xp": 5},
+	"feed_chicken": {"n": "Chicken feed", "s": "barn", "p": 5, "xp": 1},
+	"feed_cow": {"n": "Cow feed", "s": "barn", "p": 8, "xp": 1},
+	"feed_sheep": {"n": "Sheep feed", "s": "barn", "p": 13, "xp": 2},
+	"egg": {"n": "Egg", "s": "barn", "p": 14, "xp": 2},
+	"milk": {"n": "Milk", "s": "barn", "p": 24, "xp": 3},
+	"wool": {"n": "Wool", "s": "barn", "p": 40, "xp": 5},
+	"bread": {"n": "Bread", "s": "barn", "p": 20, "xp": 3},
+	"cornbread": {"n": "Corn bread", "s": "barn", "p": 55, "xp": 7},
+	"muffin": {"n": "Carrot muffin", "s": "barn", "p": 62, "xp": 8},
+	"sugar": {"n": "Sugar", "s": "barn", "p": 40, "xp": 5},
+	"syrup": {"n": "Syrup", "s": "barn", "p": 72, "xp": 9},
+	"cream": {"n": "Cream", "s": "barn", "p": 40, "xp": 5},
+	"butter": {"n": "Butter", "s": "barn", "p": 75, "xp": 9},
+	"cheese": {"n": "Cheese", "s": "barn", "p": 110, "xp": 13},
+	"fries": {"n": "Fries", "s": "barn", "p": 70, "xp": 9},
+	"pie": {"n": "Pumpkin pie", "s": "barn", "p": 150, "xp": 18},
+	"cake": {"n": "Berry cake", "s": "barn", "p": 230, "xp": 26},
+	"scarf": {"n": "Scarf", "s": "barn", "p": 130, "xp": 16},
+	"hat": {"n": "Woolly hat", "s": "barn", "p": 190, "xp": 22},
+}
+
+const CROPS = {
+	"wheat": {"l": 1, "t": 15, "c": 0},
+	"corn": {"l": 2, "t": 40, "c": 2},
+	"carrot": {"l": 3, "t": 75, "c": 3},
+	"cane": {"l": 5, "t": 120, "c": 4},
+	"potato": {"l": 6, "t": 180, "c": 5},
+	"pumpkin": {"l": 7, "t": 300, "c": 7},
+	"strawberry": {"l": 8, "t": 480, "c": 9},
+}
+
+# "b" is the building that makes it, "o" the amount produced
+const RECIPES = {
+	"feed_chicken": {"b": "mill", "l": 2, "t": 15, "o": 3, "in": {"wheat": 2, "corn": 1}},
+	"feed_cow": {"b": "mill", "l": 4, "t": 40, "o": 3, "in": {"corn": 2, "carrot": 1}},
+	"feed_sheep": {"b": "mill", "l": 6, "t": 60, "o": 3, "in": {"carrot": 2, "potato": 1}},
+	"bread": {"b": "bakery", "l": 2, "t": 30, "o": 1, "in": {"wheat": 3}},
+	"cornbread": {"b": "bakery", "l": 2, "t": 60, "o": 1, "in": {"corn": 2, "egg": 2}},
+	"muffin": {"b": "bakery", "l": 3, "t": 90, "o": 1, "in": {"carrot": 2, "wheat": 2, "egg": 1}},
+	"cream": {"b": "dairy", "l": 4, "t": 60, "o": 1, "in": {"milk": 1}},
+	"butter": {"b": "dairy", "l": 5, "t": 120, "o": 1, "in": {"milk": 2}},
+	"cheese": {"b": "dairy", "l": 6, "t": 180, "o": 1, "in": {"milk": 3}},
+	"sugar": {"b": "press", "l": 5, "t": 60, "o": 1, "in": {"cane": 2}},
+	"syrup": {"b": "press", "l": 6, "t": 120, "o": 1, "in": {"cane": 4}},
+	"fries": {"b": "kitchen", "l": 7, "t": 90, "o": 1, "in": {"potato": 3}},
+	"pie": {"b": "kitchen", "l": 7, "t": 180, "o": 1, "in": {"pumpkin": 2, "egg": 2, "sugar": 1}},
+	"cake": {"b": "kitchen", "l": 8, "t": 240, "o": 1, "in": {"strawberry": 3, "cream": 1, "sugar": 1}},
+	"scarf": {"b": "weaver", "l": 8, "t": 240, "o": 1, "in": {"wool": 2}},
+	"hat": {"b": "weaver", "l": 9, "t": 360, "o": 1, "in": {"wool": 3}},
+}
+
+# k: kind, z: footprint in tiles, l: unlock level, c: cost, m: max owned, cat: shop tab
+const THINGS = {
+	"field": {"n": "Field", "k": "field", "z": 1, "l": 1, "c": 15, "m": 40, "cat": "farm"},
+	"coop": {"n": "Chicken coop", "k": "pen", "z": 2, "l": 2, "c": 50, "m": 2, "cat": "farm", "a": "chicken", "feed": "feed_chicken", "give": "egg", "t": 60, "cap": 5, "ac": 20},
+	"pasture": {"n": "Cow pasture", "k": "pen", "z": 3, "l": 4, "c": 180, "m": 2, "cat": "farm", "a": "cow", "feed": "feed_cow", "give": "milk", "t": 180, "cap": 4, "ac": 60},
+	"sheepfold": {"n": "Sheep fold", "k": "pen", "z": 3, "l": 6, "c": 400, "m": 2, "cat": "farm", "a": "sheep", "feed": "feed_sheep", "give": "wool", "t": 360, "cap": 4, "ac": 120},
+	"mill": {"n": "Feed mill", "k": "make", "z": 2, "l": 2, "c": 40, "m": 1, "cat": "build"},
+	"bakery": {"n": "Bakery", "k": "make", "z": 2, "l": 2, "c": 70, "m": 1, "cat": "build"},
+	"dairy": {"n": "Dairy", "k": "make", "z": 2, "l": 4, "c": 220, "m": 1, "cat": "build"},
+	"press": {"n": "Sugar press", "k": "make", "z": 2, "l": 5, "c": 350, "m": 1, "cat": "build"},
+	"kitchen": {"n": "Kitchen", "k": "make", "z": 2, "l": 7, "c": 700, "m": 1, "cat": "build"},
+	"weaver": {"n": "Weaver", "k": "make", "z": 2, "l": 8, "c": 1000, "m": 1, "cat": "build"},
+	"flowers": {"n": "Flower bed", "k": "deco", "z": 1, "l": 1, "c": 20, "m": 30, "cat": "deco"},
+	"hay": {"n": "Hay bale", "k": "deco", "z": 1, "l": 2, "c": 30, "m": 30, "cat": "deco"},
+	"bush": {"n": "Bush", "k": "deco", "z": 1, "l": 2, "c": 25, "m": 30, "cat": "deco"},
+	"lantern": {"n": "Lantern", "k": "deco", "z": 1, "l": 3, "c": 60, "m": 30, "cat": "deco"},
+	"appletree": {"n": "Apple tree", "k": "deco", "z": 1, "l": 4, "c": 90, "m": 30, "cat": "deco"},
+	"pond": {"n": "Pond", "k": "deco", "z": 2, "l": 5, "c": 250, "m": 5, "cat": "deco"},
+	"house": {"n": "Farmhouse", "k": "deco", "z": 2, "l": 1, "c": 0, "m": 1, "cat": ""},
+	"barn": {"n": "Barn", "k": "barn", "z": 2, "l": 1, "c": 0, "m": 1, "cat": ""},
+	"silo": {"n": "Silo", "k": "silo", "z": 2, "l": 1, "c": 0, "m": 1, "cat": ""},
+	"board": {"n": "Orders", "k": "board", "z": 2, "l": 1, "c": 0, "m": 1, "cat": ""},
+	"stand": {"n": "Farm stand", "k": "stand", "z": 2, "l": 1, "c": 0, "m": 1, "cat": ""},
+}
+
+# text, stat, target, coin reward
+const GOALS = [
+	["Swipe over the ripe wheat", "harvest", 4, 10],
+	["Plant wheat in 6 fields", "plant", 6, 10],
+	["Fill an order at the board", "order", 1, 15],
+	["Reach level 2", "level", 2, 40],
+	["Build the Feed mill", "mill", 1, 30],
+	["Build the Chicken coop", "coop", 1, 30],
+	["Make chicken feed", "feed_chicken", 1, 15],
+	["Collect 2 eggs", "egg", 2, 25],
+	["Build the Bakery", "bakery", 1, 30],
+	["Bake 3 loaves of bread", "bread", 3, 40],
+	["Sell 2 things at the stand", "sell", 2, 40],
+	["Reach level 4", "level", 4, 80],
+	["Build the Cow pasture", "pasture", 1, 60],
+	["Collect 4 milk", "milk", 4, 60],
+	["Build the Dairy", "dairy", 1, 80],
+	["Fill 15 orders", "order", 15, 120],
+	["Build the Sugar press", "press", 1, 120],
+	["Harvest 150 crops", "harvest", 150, 150],
+	["Build the Kitchen", "kitchen", 1, 200],
+	["Bake a pumpkin pie", "pie", 1, 200],
+	["Collect 6 wool", "wool", 6, 250],
+	["Build the Weaver", "weaver", 1, 300],
+	["Fill 50 orders", "order", 50, 500],
+	["Reach level 12", "level", 12, 1000],
+]
