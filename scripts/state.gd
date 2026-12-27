@@ -20,7 +20,6 @@ func _ready():
 	randomize()
 	for i in range(6):
 		var p = AudioStreamPlayer.new()
-		p.volume_db = -8.0
 		add_child(p)
 		players.append(p)
 	if not load_game():
@@ -44,7 +43,7 @@ func tex(id):
 	return tex_cache[id]
 
 func sfx(id, pitch = 1.0):
-	if d.get("mute", false):
+	if volume() <= 0.0:
 		return
 	if not snd_cache.has(id):
 		snd_cache[id] = load("res://sfx/" + id + ".wav")
@@ -52,13 +51,33 @@ func sfx(id, pitch = 1.0):
 	player_i = (player_i + 1) % players.size()
 	p.stream = snd_cache[id]
 	p.pitch_scale = pitch
+	p.volume_db = linear_to_db(volume()) - 6.0
 	p.play()
+
+func volume():
+	return d.get("vol", 0.8)
+
+func ui_size():
+	return d.get("ui", 1.0)
+
+# Uses a portrait or landscape base size, then applies the chosen UI size.
+func fit_screen():
+	var root = get_tree().root
+	var base = Vector2i(1280, 720)
+	if root.size.y > root.size.x:
+		base = Vector2i(720, 1280)
+	if root.content_scale_size != base:
+		root.content_scale_size = base
+	var old = root.content_scale_factor
+	if not is_equal_approx(old, ui_size()):
+		root.content_scale_factor = ui_size()
+		world.zoom *= old / ui_size()
 
 # ---------- save ----------
 
 func new_game():
 	d = {
-		"v": 1, "coins": 100, "xp": 0, "level": 1, "mute": false,
+		"v": 1, "coins": 100, "xp": 0, "level": 1, "vol": 0.8, "ui": 1.0,
 		"items": {"wheat": 4}, "cap": {"silo": 50, "barn": 50},
 		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0,
 	}

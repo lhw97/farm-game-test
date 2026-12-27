@@ -196,7 +196,7 @@ func cancel():
 func pinch(src, to, factor):
 	var w = to_world(src)
 	cam_to = null
-	zoom = clampf(zoom * factor, 0.6, 1.8)
+	zoom = clampf(zoom * factor, 0.6 / S.ui_size(), 1.8 / S.ui_size())
 	cam = w - (to - view() / 2.0) / zoom
 	clamp_cam()
 
@@ -266,7 +266,7 @@ func tap(o):
 			sow_dir = Vector2(1, 0)
 			S.ui.open_tray(o)
 			S.sfx("tap")
-			if at.y > view().y - 290.0:
+			if at.y > S.ui.tray_rect().position.y - 90.0:
 				focus(o, 60.0)
 		else:
 			S.ui.show_tip(o)

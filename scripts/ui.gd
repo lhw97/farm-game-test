@@ -40,6 +40,10 @@ var opened_at = 0.0
 var clock = 0.0
 var font = null
 var boxes = {}
+var slide = ""
+var slide_val = 0.0
+var menu_org = Vector2.ZERO
+var menu_zoom = 1.0
 
 func _ready():
 	S.ui = self
@@ -47,10 +51,14 @@ func _ready():
 
 func _process(delta):
 	clock += delta
+	S.fit_screen()
 	queue_redraw()
 
 func view():
 	return get_viewport_rect().size
+
+func tall():
+	return view().y > view().x
 
 func pad():
 	# Keeps the HUD clear of notches on phones.
@@ -62,6 +70,16 @@ func pad():
 			var k = view().x / win.x
 			m = max(m, max(safe.position.x, win.x - safe.end.x) * k)
 	return min(m, 90.0)
+
+func safe_y(bottom):
+	if not OS.has_feature("mobile"):
+		return 0.0
+	var win = Vector2(DisplayServer.window_get_size())
+	var safe = DisplayServer.get_display_safe_area()
+	var gap = float(safe.position.y)
+	if bottom:
+		gap = win.y - safe.end.y
+	return clampf(gap * view().y / max(1.0, win.y), 0.0, 90.0)
 
 # ---------- state ----------
 
@@ -119,8 +137,8 @@ func fly(ic, src, to, n):
 func fly_target(to):
 	var v = view()
 	if to == "coin":
-		return Vector2(v.x - pad() - 170, 42)
-	return Vector2(v.x - pad() - 48, v.y - 62)
+		return Vector2(v.x - pad() - 170, 42.0 + safe_y(false))
+	return Vector2(v.x - pad() - 48, v.y - 62.0 - safe_y(true))
 
 # ---------- touch ----------
 
@@ -139,14 +157,20 @@ func press(p):
 		seed_drag = down["arg"]
 		seed_pos = p
 		seed_out = false
+	elif down["id"] == "slide":
+		slide = down["arg"]
+		move_slide(p)
 	return true
 
 func drag(p):
+	if slide != "":
+		move_slide(p)
+		return
 	if seed_drag == "":
 		return
 	var old = seed_pos
 	seed_pos = p
-	if p.y < view().y - 170.0:
+	if p.y < tray_rect().position.y:
 		seed_out = true
 	if seed_out:
 		var steps = 1 + int(old.distance_to(p) / 24.0)
@@ -161,6 +185,12 @@ func release(p):
 	var h = down
 	down = null
 	if h == null:
+		return
+	if h["id"] == "slide":
+		S.d[slide] = slide_val
+		slide = ""
+		S.touch()
+		S.sfx("pop")
 		return
 	if h["id"] == "seed":
 		var crop = seed_drag
@@ -182,7 +212,10 @@ func act(id, arg, at):
 	elif id == "open":
 		open(arg)
 	elif id == "mute":
-		S.d["mute"] = not S.d["mute"]
+		if S.volume() > 0.0:
+			S.d["vol"] = 0.0
+		else:
+			S.d["vol"] = 0.8
 		S.touch()
 		S.sfx("tap")
 	elif id == "goal":
@@ -306,7 +339,7 @@ func sale_time():
 # ---------- drawing helpers ----------
 
 func add_hit(r, id, arg = null):
-	hits.append({"r": r, "id": id, "arg": arg})
+	hits.append({"r": Rect2(menu_org + r.position * menu_zoom, r.size * menu_zoom), "id": id, "arg": arg})
 
 func held_on(id, arg):
 	return down != null and down["id"] == id and down["arg"] == arg
@@ -400,7 +433,11 @@ func frame(title, w = 1080.0, h = 620.0):
 	draw_rect(Rect2(Vector2.ZERO, v), Color(0.16, 0.1, 0.03, 0.5))
 	add_hit(Rect2(Vector2.ZERO, v), "close")
 	var pop = 1.0 - pow(1.0 - clampf((clock - opened_at) / 0.16, 0.0, 1.0), 3.0)
-	var r = Rect2((v.x - w) / 2.0, (v.y - h) / 2.0 + (1.0 - pop) * 40.0, w, h)
+	# Shrinks a menu that would not fit the screen.
+	menu_zoom = min(1.0, min((v.x - 16.0) / w, (v.y - 16.0) / h))
+	menu_org = (v - Vector2(w, h) * menu_zoom) / 2.0
+	draw_set_transform(menu_org, 0.0, Vector2(menu_zoom, menu_zoom))
+	var r = Rect2(0, (1.0 - pop) * 40.0, w, h)
 	add_hit(r, "none")
 	box(r, CREAM, 28, WOOD, 8, true)
 	box(Rect2(r.position + Vector2(8, 8), Vector2(w - 16.0, 62)), WOOD, 20)
@@ -410,6 +447,17 @@ func frame(title, w = 1080.0, h = 620.0):
 	icon("u_close", c.get_center(), 38)
 	add_hit(c.grow(8), "close")
 	return Rect2(r.position + Vector2(28, 84), Vector2(w - 56.0, h - 108.0))
+
+func end_menu():
+	menu_org = Vector2.ZERO
+	menu_zoom = 1.0
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+# Wide in landscape, narrow with the given height in portrait.
+func big_frame(title, tall_h):
+	if tall():
+		return frame(title, 734.0, tall_h)
+	return frame(title)
 
 func tab(id, arg, r, label, on):
 	if on:
@@ -444,17 +492,23 @@ func _draw():
 		draw_make()
 	elif panel == "pen":
 		draw_pen()
+	elif panel == "settings":
+		draw_settings()
+	end_menu()
 	draw_flies()
 	if level_show:
 		draw_level()
 	if clock < msg_until and not level_show:
-		var w = text_w(msg, 24) + 56.0
-		var y = 118.0
+		var size = 24
+		while size > 14 and text_w(msg, size) > view().x - 90.0:
+			size -= 1
+		var w = text_w(msg, size) + 56.0
+		var y = 172.0 + safe_y(false)
 		if panel != "":
-			y = 14.0
+			y = 14.0 + safe_y(false)
 		var r = Rect2((view().x - w) / 2.0, y, w, 54)
 		box(r, DARK, 27, Color("#ffe9b0"), 3, true)
-		text(msg, r.get_center(), 24, Color("#fff4d6"), 1)
+		text(msg, r.get_center(), size, Color("#fff4d6"), 1)
 
 func round_button(c, ic, arg, label, badge = 0):
 	var r = Rect2(c - Vector2(44, 44), Vector2(88, 88))
@@ -474,26 +528,27 @@ func round_button(c, ic, arg, label, badge = 0):
 func draw_hud():
 	var v = view()
 	var m = pad()
-	bar(Rect2(m + 40, 26, 210, 32), float(S.d["xp"]) / S.xp_need(), Color("#58bdf2"))
-	text(str(S.d["xp"]) + " / " + str(S.xp_need()), Vector2(m + 158, 42), 20, DARK, 1)
-	icon("u_star", Vector2(m + 38, 42), 78)
-	text(str(S.d["level"]), Vector2(m + 38, 45), 28, Color.WHITE, 1, Color("#1c5f8c"))
-	box(Rect2(v.x - m - 196, 20, 196, 44), CREAM, 22, WOOD, 4)
-	text(str(S.d["coins"]), Vector2(v.x - m - 18, 42), 26, DARK, 2)
-	icon("u_coin", Vector2(v.x - m - 188, 42), 58)
-	var sr = Rect2(v.x - m - 294, 14, 56, 56)
+	var t = safe_y(false)
+	var by = v.y - 62.0 - safe_y(true)
+	bar(Rect2(m + 40, t + 26, 210, 32), float(S.d["xp"]) / S.xp_need(), Color("#58bdf2"))
+	text(str(S.d["xp"]) + " / " + str(S.xp_need()), Vector2(m + 158, t + 42), 20, DARK, 1)
+	icon("u_star", Vector2(m + 38, t + 42), 78)
+	text(str(S.d["level"]), Vector2(m + 38, t + 45), 28, Color.WHITE, 1, Color("#1c5f8c"))
+	box(Rect2(v.x - m - 196, t + 20, 196, 44), CREAM, 22, WOOD, 4)
+	text(str(S.d["coins"]), Vector2(v.x - m - 18, t + 42), 26, DARK, 2)
+	icon("u_coin", Vector2(v.x - m - 188, t + 42), 58)
+	var sr = Rect2(v.x - m - 294, t + 14, 56, 56)
+	if v.x < 640.0:
+		sr = Rect2(v.x - m - 56, t + 84, 56, 56)
 	box(sr, Color("#ffe9b8"), 18, WOOD, 4)
-	var si = "u_sound"
-	if S.d["mute"]:
-		si = "u_mute"
-	icon(si, sr.get_center(), 38)
-	add_hit(sr.grow(8), "mute")
+	icon("u_gear", sr.get_center(), 42)
+	add_hit(sr.grow(8), "open", "settings")
 	var g = S.goal()
 	if g != null:
 		var val = min(S.goal_value(), g[2])
 		var done = val >= g[2]
 		var w = max(230.0, text_w(g[0], 20) + 34.0)
-		var r = Rect2(m, 88, w, 72)
+		var r = Rect2(m, t + 88, w, 72)
 		if done:
 			r.position.y += sin(clock * 5.0) * 2.0
 			box(r, GREEN, 18, Color.WHITE, 4)
@@ -507,18 +562,32 @@ func draw_hud():
 			bar(Rect2(r.position + Vector2(16, 42), Vector2(w - 110.0, 18)), float(val) / g[2], GREEN)
 			text(str(val) + "/" + str(g[2]), r.position + Vector2(w - 16.0, 51), 20, DARK, 2)
 	if tray == null:
-		round_button(Vector2(m + 48, v.y - 62), "u_shop", "shop", "Shop")
-		round_button(Vector2(v.x - m - 48, v.y - 62), "u_store", "store", "Storage")
-		round_button(Vector2(v.x - m - 158, v.y - 62), "u_orders", "orders", "Orders", S.orders_ready())
+		round_button(Vector2(m + 48, by), "u_shop", "shop", "Shop")
+		round_button(Vector2(v.x - m - 48, by), "u_store", "store", "Storage")
+		round_button(Vector2(v.x - m - 158, by), "u_orders", "orders", "Orders", S.orders_ready())
 
-func draw_tray():
-	var v = view()
+func tray_list():
 	var list = []
 	for id in D.CROPS:
 		if D.CROPS[id]["l"] <= S.d["level"] + 1:
 			list.append(id)
-	var w = list.size() * 118.0 + 24.0
-	var r = Rect2((v.x - w) / 2.0, v.y - 162.0, w, 150)
+	return list
+
+func tray_cols():
+	return min(tray_list().size(), max(1, int((view().x - 40.0) / 118.0)))
+
+func tray_rect():
+	var v = view()
+	var cols = tray_cols()
+	var w = cols * 118.0 + 24.0
+	var h = 24.0 + 126.0 * ceil(tray_list().size() / float(cols))
+	return Rect2((v.x - w) / 2.0, v.y - 12.0 - h - safe_y(true), w, h)
+
+func draw_tray():
+	var v = view()
+	var list = tray_list()
+	var cols = tray_cols()
+	var r = tray_rect()
 	var at = S.world.to_screen(S.world.center_of(tray))
 	draw_arc(at, 40.0 + sin(clock * 5.0) * 3.0, 0, TAU, 32, Color(1, 1, 0.8, 0.9), 5.0)
 	box(r, CREAM, 24, WOOD, 6, true)
@@ -526,7 +595,7 @@ func draw_tray():
 	text("Drag over your fields to plant", Vector2(v.x / 2.0, r.position.y - 20.0), 22, Color.WHITE, 1, DARK)
 	for i in range(list.size()):
 		var id = list[i]
-		var c = Rect2(r.position + Vector2(12.0 + i * 118.0, 12), Vector2(118, 126))
+		var c = Rect2(r.position + Vector2(12.0 + (i % cols) * 118.0, 12.0 + int(i / cols) * 126.0), Vector2(118, 126))
 		var mid = c.get_center()
 		var open_now = S.unlocked(D.CROPS[id]["l"])
 		if open_now:
@@ -570,14 +639,14 @@ func draw_placing():
 	var line = "Drag to move"
 	if p["new"]:
 		line = "Place your " + S.info(p["o"])["n"].to_lower()
-	text(line, Vector2(v.x / 2.0, 44), 30, Color.WHITE, 1, DARK)
-	button("place_no", null, Rect2(v.x / 2.0 - 170, v.y - 104, 150, 76), "Cancel", RED)
+	text(line, Vector2(v.x / 2.0, 44.0 + safe_y(false)), 30, Color.WHITE, 1, DARK)
+	button("place_no", null, Rect2(v.x / 2.0 - 170, v.y - 104.0 - safe_y(true), 150, 76), "Cancel", RED)
 	var label = "Done"
 	var ic = "u_check"
 	if p["new"]:
 		label = str(S.world.place_cost())
 		ic = "u_coin"
-	button("place_ok", null, Rect2(v.x / 2.0 + 20, v.y - 104, 150, 76), label, GREEN, S.world.place_ok(), ic)
+	button("place_ok", null, Rect2(v.x / 2.0 + 20, v.y - 104.0 - safe_y(true), 150, 76), label, GREEN, S.world.place_ok(), ic)
 
 func draw_flies():
 	var keep = []
@@ -597,32 +666,86 @@ func draw_level():
 	draw_rect(Rect2(Vector2.ZERO, v), Color(0.16, 0.1, 0.03, 0.6))
 	add_hit(Rect2(Vector2.ZERO, v), "none")
 	var list = S.unlocks_at(S.d["level"])
-	var w = max(560.0, min(list.size(), 8) * 126.0 + 60.0)
-	var c = v / 2.0
+	var n = min(list.size(), 8)
+	var cols = max(1, n)
+	if tall():
+		cols = min(cols, 4)
+	var rows = max(1.0, ceil(n / float(cols)))
+	var w = max(560.0, cols * 126.0 + 60.0)
+	var h = 370.0 + (rows - 1.0) * 126.0
+	menu_zoom = min(1.0, min((v.x - 16.0) / w, (v.y - 16.0) / (h + 130.0)))
+	menu_org = (v - Vector2(w, h - 110.0) * menu_zoom) / 2.0
+	draw_set_transform(menu_org, 0.0, Vector2(menu_zoom, menu_zoom))
+	var c = Vector2(w / 2.0, 0)
 	for i in range(12):
 		var a = i * TAU / 12.0 + clock * 0.25
-		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -150), c + Vector2(0, -150) + Vector2.from_angle(a) * 1600.0, c + Vector2(0, -150) + Vector2.from_angle(a + 0.24) * 1600.0]), Color(1, 0.9, 0.5, 0.13))
-	var r = Rect2(c.x - w / 2.0, c.y - 130, w, 370)
-	box(r, CREAM, 28, WOOD, 8, true)
+		draw_colored_polygon(PackedVector2Array([c, c + Vector2.from_angle(a) * 2400.0, c + Vector2.from_angle(a + 0.24) * 2400.0]), Color(1, 0.9, 0.5, 0.13))
+	box(Rect2(0, 0, w, h), CREAM, 28, WOOD, 8, true)
 	var k = 1.0 + 0.5 * max(0.0, 1.0 - (clock - level_at) * 4.0)
-	icon("u_goldstar", Vector2(c.x, c.y - 160), 190.0 * k)
-	text(str(S.d["level"]), Vector2(c.x, c.y - 150), 64, Color.WHITE, 1, Color("#9a6408"))
-	text("Level up!", Vector2(c.x, c.y - 28), 36, DARK, 1)
-	if list.is_empty():
-		text("More field space and bigger orders", Vector2(c.x, c.y + 62), 24, DARK, 1)
+	icon("u_goldstar", c + Vector2(0, -30), 190.0 * k)
+	text(str(S.d["level"]), c + Vector2(0, -20), 64, Color.WHITE, 1, Color("#9a6408"))
+	text("Level up!", c + Vector2(0, 102), 36, DARK, 1)
+	if n == 0:
+		text("More field space and bigger orders", c + Vector2(0, 192), 24, DARK, 1)
 	else:
-		text("New on your farm", Vector2(c.x, c.y + 8), 22, Color("#8a5a10"), 1)
-		var n = min(list.size(), 8)
+		text("New on your farm", c + Vector2(0, 138), 22, Color("#8a5a10"), 1)
 		for i in range(n):
-			var x = c.x + (i - (n - 1) / 2.0) * 126.0
-			icon(list[i][0], Vector2(x, c.y + 70), 80)
-			text_fit(list[i][1], Vector2(x, c.y + 126), 18, 118.0, DARK, 1)
-	button("level_ok", null, Rect2(c.x - 90, c.y + 156, 180, 62), "Great")
+			var row = int(i / cols)
+			var here = min(cols, n - row * cols)
+			var at = c + Vector2((i % cols - (here - 1) / 2.0) * 126.0, 200.0 + row * 126.0)
+			icon(list[i][0], at, 80)
+			text_fit(list[i][1], at + Vector2(0, 56), 18, 118.0, DARK, 1)
+	button("level_ok", null, Rect2(c.x - 90.0, h - 84.0, 180, 62), "Great")
+	end_menu()
 
 # ---------- menus ----------
 
+func move_slide(p):
+	for h in hits:
+		if h["id"] == "slide" and h["arg"] == slide:
+			var edge = 20.0 * menu_fit(h["r"])
+			var f = clampf((p.x - h["r"].position.x - edge) / (h["r"].size.x - edge * 2.0), 0.0, 1.0)
+			if slide == "ui":
+				slide_val = snappedf(0.7 + f * 0.7, 0.05)
+			else:
+				slide_val = snappedf(f, 0.05)
+
+func menu_fit(r):
+	return r.size.y / 72.0
+
+func slider(id, r, val, low, high):
+	var v = val
+	if slide == id:
+		v = slide_val
+	var f = (v - low) / (high - low)
+	var mid = r.get_center().y
+	bar(Rect2(r.position.x, mid - 12.0, r.size.x, 24), f, GOLD)
+	var c = Vector2(r.position.x + f * r.size.x, mid)
+	draw_circle(c, 25.0, DARK)
+	draw_circle(c, 21.0, Color.WHITE)
+	draw_circle(c, 13.0, GOLD)
+	add_hit(Rect2(r.position.x - 20.0, mid - 36.0, r.size.x + 40.0, 72), "slide", id)
+	return str(int(round(v * 100.0))) + "%"
+
+func draw_settings():
+	var r = frame("Settings", 660.0, 400.0)
+	var a = r.position + Vector2(0, 14)
+	var w = r.size.x
+	icon("u_gear", a + Vector2(34, 34), 56)
+	text("UI size", a + Vector2(76, 34), 26)
+	text(slider("ui", Rect2(a.x + 30.0, a.y + 66.0, w - 60.0, 60), S.ui_size(), 0.7, 1.4), a + Vector2(w - 12.0, 34), 26, DARK, 2)
+	var b = a + Vector2(0, 142)
+	var ic = "u_sound"
+	if S.volume() <= 0.0:
+		ic = "u_mute"
+	icon(ic, b + Vector2(34, 34), 56)
+	add_hit(Rect2(b, Vector2(72, 68)), "mute")
+	text("Volume", b + Vector2(76, 34), 26)
+	text(slider("vol", Rect2(b.x + 30.0, b.y + 66.0, w - 60.0, 60), S.volume(), 0.0, 1.0), b + Vector2(w - 12.0, 34), 26, DARK, 2)
+
+
 func draw_shop():
-	var r = frame("Shop")
+	var r = big_frame("Shop", 1000.0)
 	var tabs = [["farm", "Farm"], ["build", "Buildings"], ["deco", "Decorations"]]
 	for i in range(3):
 		tab("shop_tab", tabs[i][0], Rect2(r.position + Vector2(i * 212.0, 0), Vector2(200, 54)), tabs[i][1], shop_tab == tabs[i][0])
@@ -634,10 +757,16 @@ func draw_shop():
 		var cols = 3
 		if shop_tab == "farm":
 			cols = 4
+		if tall():
+			cols = 2
 		var cw = (r.size.x - (cols - 1) * 16.0) / cols
 		var ch = 212.0
 		if shop_tab == "farm":
 			ch = 430.0
+		if tall() and shop_tab == "farm":
+			ch = 400.0
+		elif tall():
+			ch = 264.0
 		var c = Rect2(r.position + Vector2((n % cols) * (cw + 16.0), 70.0 + int(n / cols) * (ch + 14.0)), Vector2(cw, ch))
 		n += 1
 		var open_now = S.unlocked(d["l"])
@@ -663,36 +792,50 @@ func draw_shop():
 			button("buy", t, b, str(S.cost_of(t)), GREEN, S.d["coins"] >= S.cost_of(t), "u_coin")
 
 func draw_store():
-	var r = frame("Storage")
+	var r = big_frame("Storage", 1000.0)
+	var row = 0.0
+	var low = 86.0
+	if tall():
+		row = 58.0
+		low = 150.0
 	tab("store_tab", "silo", Rect2(r.position, Vector2(150, 54)), "Silo", store_tab == "silo")
 	tab("store_tab", "barn", Rect2(r.position + Vector2(162, 0), Vector2(150, 54)), "Barn", store_tab == "barn")
 	var u = S.used(store_tab)
 	var cap = S.d["cap"][store_tab]
-	bar(Rect2(r.position + Vector2(340, 12), Vector2(330, 32)), float(u) / cap, GOLD)
-	text(str(u) + " / " + str(cap), r.position + Vector2(505, 28), 20, DARK, 1)
+	var br = Rect2(r.position + Vector2(340, 12), Vector2(330, 32))
+	if tall():
+		br = Rect2(r.position + Vector2(0, 68), Vector2(r.size.x, 32))
+	bar(br, float(u) / cap, GOLD)
+	text(str(u) + " / " + str(cap), br.get_center(), 20, DARK, 1)
 	var cost = S.cap_cost(store_tab)
 	text("+25 space", r.position + Vector2(r.size.x - 178.0, 28), 22, DARK, 2)
 	button("store_up", null, Rect2(r.position + Vector2(r.size.x - 164.0, 0), Vector2(164, 52)), str(cost), GREEN, S.d["coins"] >= cost, "u_coin")
-	draw_items(r.position + Vector2(0, 74), store_tab, "store_sel", store_sel)
-	var b = Rect2(r.position + Vector2(0, r.size.y - 86.0), Vector2(r.size.x, 86))
+	draw_items(r.position + Vector2(0, 74.0 + row), r.size.x, store_tab, "store_sel", store_sel)
+	var b = Rect2(r.position + Vector2(0, r.size.y - low), Vector2(r.size.x, low))
 	box(b, PAPER, 20, Color("#dcc592"), 3)
 	if store_sel == "":
-		text("Tap an item to sell it right away. Orders and the farm stand pay more.", b.get_center(), 20, DARK, 1)
+		text_fit("Tap an item to sell it right away. Orders and the farm stand pay more.", b.get_center(), 20, b.size.x - 30.0, DARK, 1)
 	else:
 		var n = S.have(store_sel)
 		icon("i_" + store_sel, b.position + Vector2(50, 43), 64)
 		text(D.ITEMS[store_sel]["n"] + " x" + str(n), b.position + Vector2(96, 43), 26)
 		var p = quick_price(store_sel)
-		button("store_sell", 1, Rect2(b.end - Vector2(400, 72), Vector2(180, 54)), "Sell 1: " + str(p), GOLD, true, "u_coin")
+		var bx = b.end.x - 400.0
+		var bw = 180.0
+		if tall():
+			bx = b.position.x + 16.0
+			bw = (b.size.x - 46.0) / 2.0
 		var many = min(10, n)
-		button("store_sell", 10, Rect2(b.end - Vector2(206, 72), Vector2(190, 54)), "Sell " + str(many) + ": " + str(p * many), GOLD, true, "u_coin")
+		button("store_sell", 1, Rect2(bx, b.end.y - 70.0, bw, 54), "Sell 1: " + str(p), GOLD, true, "u_coin")
+		button("store_sell", 10, Rect2(bx + bw + 14.0, b.end.y - 70.0, bw, 54), "Sell " + str(many) + ": " + str(p * many), GOLD, true, "u_coin")
 
-func draw_items(p, store, id, sel):
+func draw_items(p, width, store, id, sel):
+	var cols = int((width + 7.0) / 102.6)
 	var n = 0
 	for it in D.ITEMS:
 		if S.have(it) <= 0 or (store != "" and D.ITEMS[it]["s"] != store):
 			continue
-		var c = Rect2(p + Vector2((n % 10) * 102.6, int(n / 10) * 108.0), Vector2(96, 100))
+		var c = Rect2(p + Vector2((n % cols) * 102.6, int(n / cols) * 108.0), Vector2(96, 100))
 		n += 1
 		if sel == it:
 			box(c, Color("#ffe9a0"), 16, GOLD, 5)
@@ -702,13 +845,16 @@ func draw_items(p, store, id, sel):
 		text(str(S.have(it)), c.position + Vector2(86, 82), 22, DARK, 2, PAPER)
 		add_hit(c, id, it)
 	if n == 0:
-		text("Nothing here yet", p + Vector2(512, 130), 26, Color("#a98b5c"), 1)
+		text("Nothing here yet", p + Vector2(width / 2.0, 130), 26, Color("#a98b5c"), 1)
 
 func draw_orders():
-	var r = frame("Orders")
+	var r = big_frame("Orders", 888.0)
+	var cols = 3
+	if tall():
+		cols = 2
 	for i in range(S.ORDER_SLOTS):
 		var o = S.d["orders"][i]
-		var c = Rect2(r.position + Vector2((i % 3) * 346.0, int(i / 3) * 260.0), Vector2(332, 248))
+		var c = Rect2(r.position + Vector2((i % cols) * 346.0, int(i / cols) * 260.0), Vector2(332, 248))
 		var wait = o["at"] - S.now()
 		if wait > 0.0:
 			box(c, Color("#efdfb8"), 20)
@@ -742,12 +888,15 @@ func draw_orders():
 		add_hit(tr, "drop", i)
 
 func draw_stand():
-	var r = frame("Farm stand")
+	var r = big_frame("Farm stand", 960.0)
+	var cols = 3
+	if tall():
+		cols = 2
 	if pick_slot >= 0:
 		draw_pick(r)
 		return
 	for i in range(S.STAND_SLOTS):
-		var c = Rect2(r.position + Vector2((i % 3) * 346.0, int(i / 3) * 260.0), Vector2(332, 248))
+		var c = Rect2(r.position + Vector2((i % cols) * 346.0, int(i / cols) * 260.0), Vector2(332, 248))
 		var s = S.d["stand"][i]
 		var mid = c.get_center()
 		if s.is_empty():
@@ -769,7 +918,10 @@ func draw_stand():
 			text("Buyer in " + fmt(s["end"] - S.now()), mid + Vector2(0, 86), 20, Color("#8a5a10"), 1)
 
 func draw_pick(r):
-	draw_items(r.position, "", "pick_item", pick_item)
+	if tall():
+		draw_pick_tall(r)
+		return
+	draw_items(r.position, r.size.x, "", "pick_item", pick_item)
 	var b = Rect2(r.position + Vector2(0, r.size.y - 164.0), Vector2(r.size.x, 164))
 	box(b, PAPER, 20, Color("#dcc592"), 3)
 	button("pick_back", null, Rect2(b.position + Vector2(18, 92), Vector2(130, 54)), "Back", WOOD)
@@ -787,19 +939,47 @@ func draw_pick(r):
 	text("Sells in about " + fmt(sale_time()), b.position + Vector2(604, 118), 22, Color("#8a5a10"), 1)
 	button("pick_ok", null, Rect2(b.position + Vector2(b.size.x - 208.0, 44), Vector2(188, 72)), str(sale_price()), GREEN, true, "u_coin")
 
+func draw_pick_tall(r):
+	draw_items(r.position, r.size.x, "", "pick_item", pick_item)
+	var b = Rect2(r.position + Vector2(0, r.size.y - 270.0), Vector2(r.size.x, 270))
+	box(b, PAPER, 20, Color("#dcc592"), 3)
+	button("pick_back", null, Rect2(b.position + Vector2(18, 192), Vector2(150, 58)), "Back", WOOD)
+	if pick_item == "":
+		text("Choose what to sell", b.get_center() - Vector2(0, 30), 26, DARK, 1)
+		return
+	pick_n = clampi(pick_n, 1, max(1, min(10, S.have(pick_item))))
+	icon("i_" + pick_item, b.position + Vector2(60, 50), 74)
+	text_fit(D.ITEMS[pick_item]["n"], b.position + Vector2(108, 50), 26, 300.0)
+	button("pick_n", -1, Rect2(b.end.x - 246.0, b.position.y + 20.0, 70, 58), "-", WOOD)
+	text(str(pick_n), Vector2(b.end.x - 132.0, b.position.y + 49.0), 34, DARK, 1)
+	button("pick_n", 1, Rect2(b.end.x - 88.0, b.position.y + 20.0, 70, 58), "+", WOOD)
+	for i in range(3):
+		tab("pick_mode", i, Rect2(b.position + Vector2(18.0 + i * 126.0, 106), Vector2(116, 58)), SALE[i][0], pick_mode == i)
+	text_fit("Sells in about " + fmt(sale_time()), b.position + Vector2(408, 135), 22, 256.0, Color("#8a5a10"))
+	button("pick_ok", null, Rect2(b.end.x - 218.0, b.position.y + 192.0, 200, 58), str(sale_price()), GREEN, true, "u_coin")
+
 func draw_make():
 	var i = S.info(obj)
-	var r = frame(i["n"])
 	var list = []
 	for id in D.RECIPES:
 		if D.RECIPES[id]["b"] == obj["t"]:
 			list.append(id)
+	var total = obj["slots"]
+	if obj["slots"] < 6:
+		total += 1
+	var cols = list.size()
+	var scols = total
+	if tall():
+		cols = min(cols, 2)
+		scols = min(total, 4)
+	var rows = ceil(list.size() / float(cols))
+	var r = big_frame(i["n"], 126.0 + rows * 344.0 + ceil(total / float(scols)) * 162.0)
 	var cw = 332.0
-	var x0 = (r.size.x - list.size() * (cw + 14.0) + 14.0) / 2.0
+	var x0 = (r.size.x - cols * (cw + 14.0) + 14.0) / 2.0
 	for n in range(list.size()):
 		var id = list[n]
 		var d = D.RECIPES[id]
-		var c = Rect2(r.position + Vector2(x0 + n * (cw + 14.0), 0), Vector2(cw, 330))
+		var c = Rect2(r.position + Vector2(x0 + (n % cols) * (cw + 14.0), int(n / cols) * 344.0), Vector2(cw, 330))
 		box(c, PAPER, 20, Color("#dcc592"), 3)
 		var open_now = S.unlocked(d["l"])
 		var tint = Color.WHITE
@@ -826,14 +1006,11 @@ func draw_make():
 				col = Color("#3f8a22")
 			text(str(S.have(g)) + "/" + str(d["in"][g]), Vector2(x, c.position.y + 222.0), 22, col, 1)
 		button("make", id, Rect2(c.position + Vector2(56, 254), Vector2(cw - 112.0, 58)), "Make", GREEN, S.has_all(d["in"]) and obj["q"].size() < obj["slots"])
-	var y = r.position.y + 350.0
-	var total = obj["slots"]
-	if obj["slots"] < 6:
-		total += 1
-	var sx = r.position.x + (r.size.x - total * 142.0 + 12.0) / 2.0
+	var y = r.position.y + 6.0 + rows * 344.0
+	var sx = r.position.x + (r.size.x - scols * 142.0 + 12.0) / 2.0
 	var prev = 0.0
 	for n in range(total):
-		var c = Rect2(sx + n * 142.0, y, 130, 150)
+		var c = Rect2(sx + (n % scols) * 142.0, y + int(n / scols) * 162.0, 130, 150)
 		if n >= obj["slots"]:
 			box(c, Color("#efdfb8"), 18, Color("#dcc592"), 3)
 			text("New slot", c.position + Vector2(65, 40), 20, DARK, 1)
