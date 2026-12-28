@@ -4,8 +4,8 @@
     ".write": false,
     "farms": {
       "$code": {
-        ".read": "auth != null",
-        ".write": "auth != null && $code.matches(/^[A-Z2-9]{8}$/) && newData.exists() && ((!data.exists() && newData.child('rev').val() === 1) || (data.exists() && newData.child('rev').val() === data.child('rev').val() + 1))",
+        ".read": "auth != null && auth.token.email_verified === true && root.child('players').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true",
+        ".write": "auth != null && auth.token.email_verified === true && root.child('players').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true && $code.matches(/^[A-Z2-9]{8}$/) && newData.exists() && ((!data.exists() && newData.child('rev').val() === 1) || (data.exists() && newData.child('rev').val() === data.child('rev').val() + 1))",
         ".validate": "newData.hasChildren(['rev', 'data'])",
         "rev": { ".validate": "newData.isNumber()" },
         "data": { ".validate": "newData.isString() && newData.val().length < 200000" },
@@ -14,7 +14,7 @@
     },
     "clock": {
       "$uid": {
-        ".write": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.token.email_verified === true && root.child('players').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true && auth.uid === $uid",
         ".validate": "newData.val() === now"
       }
     }

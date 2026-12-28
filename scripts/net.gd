@@ -4,7 +4,8 @@ extends Node
 const C = preload("res://scripts/net_config.gd")
 const META = "user://net.save"
 const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-const LOGIN = "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key="
+const LOGIN = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key="
+const GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth"
 const RENEW = "https://securetoken.googleapis.com/v1/token?key="
 
 var http = null
@@ -17,6 +18,11 @@ var code = ""
 var last_code = ""
 var refresh = ""
 var uid = ""
+var email = ""
+var google = ""
+var leaving = 0.0
+var note = ""
+var returned = false
 var token = ""
 var token_end = 0.0
 var offset = 0.0
@@ -45,15 +51,64 @@ func _ready():
 				refresh = m.get("refresh", "")
 				uid = m.get("uid", "")
 				pending = m.get("pending", [])
+				email = m.get("email", "")
+				if email == "":
+					refresh = ""
+	read_return()
 
 func save_meta():
 	var f = FileAccess.open(META, FileAccess.WRITE)
 	if f != null:
-		f.store_var({"code": code, "last": last_code, "refresh": refresh, "uid": uid, "pending": pending})
+		f.store_var({"code": code, "last": last_code, "refresh": refresh, "uid": uid, "email": email, "pending": pending})
 		f.close()
 
 func ready_to_use():
 	return C.API_KEY != "" and C.DB_URL != ""
+
+func signed_in():
+	return email != "" and (refresh != "" or google != "")
+
+func start_login():
+	if not OS.has_feature("web"):
+		S.ui.toast("Sign in from the website version of the game")
+		return
+	S.save_game()
+	leaving = 1.0
+
+# Leaves for Google's page. It sends the player back to SITE with the result after the # sign.
+func open_google():
+	var state = Crypto.new().generate_random_bytes(16).hex_encode()
+	var url = GOOGLE + "?response_type=token&prompt=select_account&scope=" + "openid email".uri_encode()
+	url += "&client_id=" + C.CLIENT_ID.uri_encode() + "&redirect_uri=" + C.SITE.uri_encode() + "&state=" + state
+	JavaScriptBridge.eval("localStorage.setItem('farm_state','" + state + "');location.assign('" + url + "')", true)
+
+func read_return():
+	if not OS.has_feature("web"):
+		return
+	var js = "(function(){var h=location.hash.slice(1),s=localStorage.getItem('farm_state')||'';if(h.indexOf('state=')<0)return '';"
+	js += "history.replaceState(null,'',location.pathname);localStorage.removeItem('farm_state');return s+'&'+h})()"
+	var text = JavaScriptBridge.eval(js, true)
+	if typeof(text) != TYPE_STRING or text == "":
+		return
+	var parts = text.split("&")
+	var got = {}
+	for i in range(1, parts.size()):
+		var at = parts[i].find("=")
+		if at > 0:
+			got[parts[i].left(at)] = parts[i].substr(at + 1).uri_decode()
+	returned = true
+	if parts[0] == "" or got.get("state", "") != parts[0] or got.get("access_token", "") == "":
+		note = "Google sign-in was not finished"
+		return
+	google = got["access_token"]
+
+func sign_out():
+	refresh = ""
+	email = ""
+	token = ""
+	google = ""
+	timed = false
+	save_meta()
 
 func push(op, args):
 	var n = S.d["seq"].get(uid, 0) + 1
@@ -89,7 +144,21 @@ func leave():
 func _process(delta):
 	wait -= delta
 	idle += delta
-	if kind == "" and wait <= 0.0 and ready_to_use() and (code != "" or job != ""):
+	if returned:
+		returned = false
+		S.ui.open("coop")
+		if note != "":
+			S.ui.toast(note)
+	if leaving > 0.0:
+		leaving -= delta
+		if leaving <= 0.0:
+			open_google()
+	if google != "" and kind == "" and wait <= 0.0:
+		var post = "access_token=" + google.uri_encode() + "&providerId=google.com"
+		google = ""
+		send("login", LOGIN + C.API_KEY, HTTPClient.METHOD_POST, JSON.stringify({"postBody": post, "requestUri": C.SITE, "returnSecureToken": true}))
+		return
+	if refresh != "" and kind == "" and wait <= 0.0 and ready_to_use() and (code != "" or job != ""):
 		step()
 
 func farm_url(c, tail = ""):
@@ -98,10 +167,7 @@ func farm_url(c, tail = ""):
 func step():
 	var t = Time.get_unix_time_from_system()
 	if token == "" or t > token_end:
-		if refresh != "":
-			send("renew", RENEW + C.API_KEY, HTTPClient.METHOD_POST, "grant_type=refresh_token&refresh_token=" + refresh.uri_encode(), "application/x-www-form-urlencoded")
-		else:
-			send("login", LOGIN + C.API_KEY, HTTPClient.METHOD_POST, JSON.stringify({"returnSecureToken": true}))
+		send("renew", RENEW + C.API_KEY, HTTPClient.METHOD_POST, "grant_type=refresh_token&refresh_token=" + refresh.uri_encode(), "application/x-www-form-urlencoded")
 	elif not timed:
 		sent_at = t
 		send("clock", C.DB_URL.trim_suffix("/") + "/clock/" + uid + ".json?auth=" + token, HTTPClient.METHOD_PUT, JSON.stringify({".sv": "timestamp"}))
@@ -150,15 +216,22 @@ func on_done(result, status, _heads, body):
 		v = JSON.parse_string(body.get_string_from_utf8())
 	if k == "login" or k == "renew":
 		if not good or typeof(v) != TYPE_DICTIONARY:
+			online = false
 			if k == "renew":
 				refresh = ""
+				job = ""
 			else:
-				fail("Firebase sign-in is not set up yet")
+				S.ui.toast("Google sign-in failed. Please try again.")
 			return
 		if k == "login":
 			token = v["idToken"]
 			refresh = v["refreshToken"]
+			if uid != v["localId"]:
+				pending = []
+				stale = true
 			uid = v["localId"]
+			email = v.get("email", "")
+			timed = false
 			token_end = Time.get_unix_time_from_system() + float(v["expiresIn"]) - 120.0
 		else:
 			token = v["id_token"]
@@ -172,7 +245,8 @@ func on_done(result, status, _heads, body):
 		return
 	if not good:
 		token = ""
-		fail("Firebase blocked this. Check the database rules.")
+		fail(email + " is not on the guest list")
+		wait = 30.0
 		return
 	if k == "clock":
 		offset = float(v) / 1000.0 - (sent_at + Time.get_unix_time_from_system()) / 2.0

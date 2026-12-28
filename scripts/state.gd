@@ -161,10 +161,11 @@ func open_farm():
 	tidy()
 
 func obj_by(id):
+	var found = null
 	for o in d["objs"]:
 		if o["id"] == id:
-			return o
-	return null
+			found = o
+	return found
 
 func shared_copy():
 	var c = d.duplicate(true)

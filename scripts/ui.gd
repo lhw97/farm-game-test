@@ -334,6 +334,12 @@ func act(id, arg, at):
 		if S.run("sale", [arg, S.d["stand"][arg].get("k", "")]):
 			S.sfx("coin")
 			fly("u_coin", at, "coin", 5)
+	elif id == "co_login":
+		S.sfx("tap")
+		Net.start_login()
+	elif id == "co_out":
+		S.sfx("tap")
+		Net.sign_out()
 	elif id == "co_new":
 		S.sfx("tap")
 		Net.start_create()
@@ -587,6 +593,8 @@ func draw_hud():
 		if Net.online:
 			dot = GREEN
 			word = "Shared"
+		elif Net.refresh == "":
+			word = "Sign in"
 		draw_circle(chip.position + Vector2(24, 21), 8.0, dot)
 		text(word, chip.position + Vector2(40, 21), 20)
 		add_hit(chip, "open", "coop")
@@ -778,13 +786,21 @@ func draw_coop():
 	if typing and Net.code == "":
 		draw_keypad()
 		return
-	var r = frame("Play together", 660.0, 470.0)
+	var r = frame("Play together", 660.0, 490.0)
 	var c = r.position + Vector2(r.size.x / 2.0, 0)
 	var wide = Vector2(420, 66)
 	if not Net.ready_to_use():
 		text("Shared farms are not set up yet", c + Vector2(0, 150), 26, DARK, 1)
-	elif Net.job != "":
+	elif Net.leaving > 0.0:
+		text("Opening Google...", c + Vector2(0, 150), 28, DARK, 1)
+	elif Net.job != "" or Net.kind == "login":
 		text("Connecting...", c + Vector2(0, 150), 28, DARK, 1)
+	elif Net.refresh == "":
+		text("Sign in to play on a shared farm", c + Vector2(0, 40), 26, DARK, 1)
+		text_fit("Only invited Google accounts can join", c + Vector2(0, 80), 20, r.size.x, Color("#8a5a10"), 1)
+		button("co_login", null, Rect2(c + Vector2(-210, 124), wide), "Sign in with Google", Color("#4285d6"))
+		if Net.code != "":
+			button("co_leave", null, Rect2(c + Vector2(-210, 214), wide), "Go to my solo farm", WOOD)
 	elif Net.code != "":
 		text("Give this code to your friend", c + Vector2(0, 28), 24, DARK, 1)
 		var b = Rect2(c + Vector2(-210, 56), Vector2(420, 92))
@@ -795,6 +811,8 @@ func draw_coop():
 		text_fit("You can come back with the same code", c + Vector2(0, 344), 20, r.size.x, Color("#8a5a10"), 1)
 	else:
 		text_fit("Your solo farm is kept on this device", c + Vector2(0, 28), 24, r.size.x, DARK, 1)
+		text_fit(Net.email, Vector2(r.position.x + 6.0, r.end.y - 26.0), 20, 400.0, Color("#8a5a10"))
+		button("co_out", null, Rect2(r.end.x - 160.0, r.end.y - 50.0, 160, 48), "Sign out", WOOD)
 		button("co_new", null, Rect2(c + Vector2(-210, 64), wide), "Share this farm")
 		button("co_type", null, Rect2(c + Vector2(-210, 154), wide), "Enter a code", GOLD)
 		if Net.last_code != "":
