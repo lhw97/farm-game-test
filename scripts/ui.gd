@@ -44,8 +44,6 @@ var slide = ""
 var slide_val = 0.0
 var menu_org = Vector2.ZERO
 var menu_zoom = 1.0
-var typing = false
-var typed = ""
 
 func _ready():
 	S.ui = self
@@ -343,30 +341,9 @@ func act(id, arg, at):
 	elif id == "co_new":
 		S.sfx("tap")
 		Net.start_create()
-	elif id == "co_type":
-		typing = true
-		typed = ""
+	elif id == "co_retry":
 		S.sfx("tap")
-	elif id == "co_back":
-		typing = false
-		S.sfx("tap")
-	elif id == "co_del":
-		typed = typed.left(typed.length() - 1)
-		S.sfx("tap")
-	elif id == "co_key":
-		if typed.length() < 8:
-			typed += arg
-		S.sfx("tap")
-	elif id == "co_join":
-		S.sfx("tap")
-		Net.start_join(arg)
-	elif id == "co_copy":
-		DisplayServer.clipboard_set(Net.code)
-		S.sfx("tap")
-		toast("Code copied")
-	elif id == "co_leave":
-		S.sfx("tap")
-		Net.leave()
+		Net.wait = 0.0
 
 func sale_price():
 	return max(1, int(round(D.ITEMS[pick_item]["p"] * pick_n * SALE[pick_mode][1])))
@@ -783,58 +760,43 @@ func slider(id, r, val, low, high):
 	return str(int(round(v * 100.0))) + "%"
 
 func draw_coop():
-	if typing and Net.code == "":
-		draw_keypad()
-		return
-	var r = frame("Play together", 660.0, 490.0)
+	var r = frame("Play together", 660.0, 440.0)
 	var c = r.position + Vector2(r.size.x / 2.0, 0)
 	var wide = Vector2(420, 66)
-	if not Net.ready_to_use():
-		text("Shared farms are not set up yet", c + Vector2(0, 150), 26, DARK, 1)
-	elif Net.leaving > 0.0:
+	var soft = Color("#8a5a10")
+	if Net.leaving > 0.0:
 		text("Opening Google...", c + Vector2(0, 150), 28, DARK, 1)
-	elif Net.job != "" or Net.kind == "login":
-		text("Connecting...", c + Vector2(0, 150), 28, DARK, 1)
-	elif Net.refresh == "":
-		text("Sign in to play on a shared farm", c + Vector2(0, 40), 26, DARK, 1)
-		text_fit("Only invited Google accounts can join", c + Vector2(0, 80), 20, r.size.x, Color("#8a5a10"), 1)
-		button("co_login", null, Rect2(c + Vector2(-210, 124), wide), "Sign in with Google", Color("#4285d6"))
-		if Net.code != "":
-			button("co_leave", null, Rect2(c + Vector2(-210, 214), wide), "Go to my solo farm", WOOD)
-	elif Net.code != "":
-		text("Give this code to your friend", c + Vector2(0, 28), 24, DARK, 1)
-		var b = Rect2(c + Vector2(-210, 56), Vector2(420, 92))
-		box(b, PAPER, 20, GOLD, 4)
-		text(Net.code.left(4) + " " + Net.code.right(4), b.get_center(), 46, DARK, 1)
-		button("co_copy", null, Rect2(c + Vector2(-210, 172), wide), "Copy code")
-		button("co_leave", null, Rect2(c + Vector2(-210, 256), wide), "Go to my solo farm", WOOD)
-		text_fit("You can come back with the same code", c + Vector2(0, 344), 20, r.size.x, Color("#8a5a10"), 1)
-	else:
-		text_fit("Your solo farm is kept on this device", c + Vector2(0, 28), 24, r.size.x, DARK, 1)
-		text_fit(Net.email, Vector2(r.position.x + 6.0, r.end.y - 26.0), 20, 400.0, Color("#8a5a10"))
-		button("co_out", null, Rect2(r.end.x - 160.0, r.end.y - 50.0, 160, 48), "Sign out", WOOD)
-		button("co_new", null, Rect2(c + Vector2(-210, 64), wide), "Share this farm")
-		button("co_type", null, Rect2(c + Vector2(-210, 154), wide), "Enter a code", GOLD)
-		if Net.last_code != "":
-			button("co_join", Net.last_code, Rect2(c + Vector2(-210, 244), wide), "Return to " + Net.last_code.left(4) + " " + Net.last_code.right(4), WOOD)
-
-func draw_keypad():
-	var r = frame("Enter a code", 660.0, 620.0)
-	var c = r.position + Vector2(r.size.x / 2.0, 0)
-	if Net.job != "":
-		text("Connecting...", c + Vector2(0, 200), 28, DARK, 1)
 		return
-	for i in range(8):
-		var b = Rect2(r.position + Vector2(8.0 + i * 72.0 + int(i / 4) * 16.0, 0), Vector2(64, 72))
-		box(b, PAPER, 14, GOLD, 3)
-		if i < typed.length():
-			text(typed[i], b.get_center(), 38, DARK, 1)
-	for i in range(32):
-		var k = Rect2(r.position + Vector2((i % 8) * 75.5, 92.0 + int(i / 8) * 80.0), Vector2(70, 70))
-		button("co_key", Net.ABC[i], k, Net.ABC[i], WOOD)
-	button("co_back", null, Rect2(r.position + Vector2(0, 428), Vector2(180, 66)), "Back", WOOD)
-	button("co_del", null, Rect2(r.position + Vector2(196, 428), Vector2(180, 66)), "Delete", RED)
-	button("co_join", typed, Rect2(r.position + Vector2(392, 428), Vector2(210, 66)), "Join", GREEN, typed.length() == 8)
+	if Net.kind == "login":
+		text("Connecting...", c + Vector2(0, 150), 28, DARK, 1)
+		return
+	if Net.refresh == "":
+		text("Sign in to open the shared farm", c + Vector2(0, 40), 26, DARK, 1)
+		text_fit("Only invited Google accounts can join", c + Vector2(0, 80), 20, r.size.x, soft, 1)
+		button("co_login", null, Rect2(c + Vector2(-210, 124), wide), "Sign in with Google", Color("#4285d6"))
+		return
+	if Net.code == Net.HOME:
+		var line = "Reconnecting..."
+		if Net.online and Net.pending.is_empty():
+			line = "Everything is saved online"
+		elif Net.online:
+			line = "Saving..."
+		text("You are on the shared farm", c + Vector2(0, 60), 28, DARK, 1)
+		text(line, c + Vector2(0, 104), 22, Color("#3f8a22"), 1)
+		text_fit("It opens by itself while you are signed in", c + Vector2(0, 160), 20, r.size.x, soft, 1)
+	elif Net.empty and Net.job != "create":
+		text("There is no shared farm yet", c + Vector2(0, 26), 26, DARK, 1)
+		text_fit("Start it with the farm on this device?", c + Vector2(0, 66), 22, r.size.x, DARK, 1)
+		text("Level " + str(S.d["level"]) + ", " + str(S.d["coins"]) + " coins", c + Vector2(0, 104), 24, Color("#3f8a22"), 1)
+		button("co_new", null, Rect2(c + Vector2(-210, 136), wide), "Use this farm")
+		text_fit("If your friend has the farm you want, let them do this", c + Vector2(0, 232), 20, r.size.x, soft, 1)
+	elif Net.job != "":
+		text("Connecting...", c + Vector2(0, 120), 28, DARK, 1)
+	else:
+		text_fit(Net.last_why, c + Vector2(0, 60), 24, r.size.x, DARK, 1)
+		button("co_retry", null, Rect2(c + Vector2(-210, 110), wide), "Try again")
+	text_fit(Net.email, Vector2(r.position.x + 6.0, r.end.y - 26.0), 20, 400.0, soft)
+	button("co_out", null, Rect2(r.end.x - 160.0, r.end.y - 50.0, 160, 48), "Sign out", WOOD)
 
 func draw_settings():
 	var r = frame("Settings", 660.0, 490.0)

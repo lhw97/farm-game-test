@@ -3,7 +3,7 @@ extends Node
 
 const C = preload("res://scripts/net_config.gd")
 const META = "user://net.save"
-const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const HOME = "HOMEFARM"
 const LOGIN = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key="
 const GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth"
 const RENEW = "https://securetoken.googleapis.com/v1/token?key="
@@ -15,7 +15,8 @@ var sent_at = 0.0
 var wait = 0.0
 var idle = 0.0
 var code = ""
-var last_code = ""
+var empty = false
+var last_why = ""
 var refresh = ""
 var uid = ""
 var email = ""
@@ -28,7 +29,6 @@ var token_end = 0.0
 var offset = 0.0
 var timed = false
 var job = ""
-var job_code = ""
 var rev = 0
 var pending = []
 var stale = true
@@ -47,7 +47,6 @@ func _ready():
 			f.close()
 			if typeof(m) == TYPE_DICTIONARY:
 				code = m.get("code", "")
-				last_code = m.get("last", "")
 				refresh = m.get("refresh", "")
 				uid = m.get("uid", "")
 				pending = m.get("pending", [])
@@ -59,7 +58,7 @@ func _ready():
 func save_meta():
 	var f = FileAccess.open(META, FileAccess.WRITE)
 	if f != null:
-		f.store_var({"code": code, "last": last_code, "refresh": refresh, "uid": uid, "email": email, "pending": pending})
+		f.store_var({"code": code, "refresh": refresh, "uid": uid, "email": email, "pending": pending})
 		f.close()
 
 func ready_to_use():
@@ -103,6 +102,10 @@ func read_return():
 	google = got["access_token"]
 
 func sign_out():
+	if code != "":
+		leave()
+	empty = false
+	job = ""
 	refresh = ""
 	email = ""
 	token = ""
@@ -116,23 +119,11 @@ func push(op, args):
 	pending.append([n, op, args])
 
 func start_create():
-	var bytes = Crypto.new().generate_random_bytes(8)
-	job_code = ""
-	for b in bytes:
-		job_code += ABC[b % 32]
-	begin_job("create")
-
-func start_join(c):
-	job_code = c
-	begin_job("join")
-
-func begin_job(j):
-	job = j
+	job = "create"
 	wait = 0.0
 
 func leave():
 	S.save_game()
-	last_code = code
 	code = ""
 	pending = []
 	online = false
@@ -158,6 +149,8 @@ func _process(delta):
 		google = ""
 		send("login", LOGIN + C.API_KEY, HTTPClient.METHOD_POST, JSON.stringify({"postBody": post, "requestUri": C.SITE, "returnSecureToken": true}))
 		return
+	if refresh != "" and code != HOME and job == "" and wait <= 0.0:
+		job = "join"
 	if refresh != "" and kind == "" and wait <= 0.0 and ready_to_use() and (code != "" or job != ""):
 		step()
 
@@ -172,9 +165,9 @@ func step():
 		sent_at = t
 		send("clock", C.DB_URL.trim_suffix("/") + "/clock/" + uid + ".json?auth=" + token, HTTPClient.METHOD_PUT, JSON.stringify({".sv": "timestamp"}))
 	elif job == "create":
-		send("create", farm_url(job_code) + "&print=silent", HTTPClient.METHOD_PUT, pack(1))
+		send("create", farm_url(HOME) + "&print=silent", HTTPClient.METHOD_PUT, pack(1))
 	elif job == "join":
-		send("join", farm_url(job_code), HTTPClient.METHOD_GET, "")
+		send("join", farm_url(HOME), HTTPClient.METHOD_GET, "")
 	elif stale:
 		send("full", farm_url(code), HTTPClient.METHOD_GET, "")
 	elif pending.size() > 0:
@@ -199,10 +192,12 @@ func send(k, url, method, body, type = "application/json"):
 
 func fail(why = "Can't connect. Check your internet."):
 	online = false
-	wait = 4.0
+	wait = 8.0
 	if job != "":
 		job = ""
-		S.ui.toast(why)
+		if why != last_why:
+			S.ui.toast(why)
+	last_why = why
 
 func on_done(result, status, _heads, body):
 	var k = kind
@@ -243,6 +238,9 @@ func on_done(result, status, _heads, body):
 	if k == "put" and code != "" and not good:
 		stale = true
 		return
+	if k == "create" and not good:
+		job = ""
+		return
 	if not good:
 		token = ""
 		fail(email + " is not on the guest list")
@@ -257,7 +255,10 @@ func on_done(result, status, _heads, body):
 	elif k == "join" and job == "join":
 		if typeof(v) != TYPE_DICTIONARY:
 			job = ""
-			S.ui.toast("No farm found with that code")
+			wait = 10.0
+			if not empty:
+				empty = true
+				S.ui.open("coop")
 			return
 		var farm = read_farm(v)
 		if farm == null:
@@ -265,10 +266,11 @@ func on_done(result, status, _heads, body):
 			return
 		enter(int(v["rev"]))
 		S.ui.reset()
-		S.ui.typing = false
 		S.d["level"] = farm["level"]
 		S.set_state(farm)
 		S.save_game()
+	elif (k == "full" or k == "rev") and v == null and code != "":
+		gone()
 	elif k == "full" and typeof(v) == TYPE_DICTIONARY and code != "":
 		var farm = read_farm(v)
 		if farm != null:
@@ -281,15 +283,23 @@ func on_done(result, status, _heads, body):
 		pending = pending.slice(sent)
 		online = true
 	elif k == "rev" and code != "":
-		online = v != null
-		if v != null and int(v) != rev:
+		online = true
+		if int(v) != rev:
 			stale = true
+
+# The shared farm was deleted in Firebase, so go back to the solo farm.
+func gone():
+	leave()
+	empty = true
+	wait = 10.0
+	S.ui.open("coop")
 
 func enter(n):
 	S.save_game()
-	code = job_code
-	last_code = job_code
+	code = HOME
 	job = ""
+	empty = false
+	last_why = ""
 	rev = n
 	pending = []
 	stale = false
