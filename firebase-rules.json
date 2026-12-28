@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "farms": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && $code.matches(/^[A-Z2-9]{8}$/) && newData.exists() && ((!data.exists() && newData.child('rev').val() === 1) || (data.exists() && newData.child('rev').val() === data.child('rev').val() + 1))",
+        ".validate": "newData.hasChildren(['rev', 'data'])",
+        "rev": { ".validate": "newData.isNumber()" },
+        "data": { ".validate": "newData.isString() && newData.val().length < 200000" },
+        "$other": { ".validate": false }
+      }
+    },
+    "clock": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.val() === now"
+      }
+    }
+  }
+}

@@ -20,6 +20,7 @@ config/icon="res://icon.svg"
 
 [autoload]
 
+Net="*res://scripts/net.gd"
 S="*res://scripts/state.gd"
 
 [display]

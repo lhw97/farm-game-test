@@ -2,7 +2,8 @@ extends Node
 # Game rules, timers and saving. Everything runs offline on the device clock.
 
 const D = preload("res://scripts/data.gd")
-const SAVE = "user://farm.save"
+const SOLO = "user://farm.save"
+const SHARED = "user://shared.save"
 const ORDER_SLOTS = 6
 const STAND_SLOTS = 6
 
@@ -15,6 +16,7 @@ var tex_cache = {}
 var snd_cache = {}
 var players = []
 var player_i = 0
+var quiet = false
 
 func _ready():
 	randomize()
@@ -24,6 +26,7 @@ func _ready():
 		players.append(p)
 	if not load_game():
 		new_game()
+	tidy()
 
 func _process(delta):
 	save_wait += delta
@@ -35,7 +38,7 @@ func _notification(what):
 		save_game()
 
 func now():
-	return Time.get_unix_time_from_system()
+	return Time.get_unix_time_from_system() + Net.offset
 
 func tex(id):
 	if not tex_cache.has(id):
@@ -43,6 +46,8 @@ func tex(id):
 	return tex_cache[id]
 
 func sfx(id, pitch = 1.0):
+	if quiet:
+		return
 	if volume() <= 0.0:
 		return
 	if not snd_cache.has(id):
@@ -96,10 +101,15 @@ func new_game():
 		d["orders"].append(make_order(i))
 	touch()
 
+func save_path():
+	if Net.code != "":
+		return SHARED
+	return SOLO
+
 func load_game():
-	if not FileAccess.file_exists(SAVE):
+	if not FileAccess.file_exists(save_path()):
 		return false
-	var f = FileAccess.open(SAVE, FileAccess.READ)
+	var f = FileAccess.open(save_path(), FileAccess.READ)
 	if f == null:
 		return false
 	var v = f.get_var()
@@ -112,20 +122,223 @@ func load_game():
 func save_game():
 	if world != null:
 		world.place_cancel()
-	var f = FileAccess.open(SAVE, FileAccess.WRITE)
+	var f = FileAccess.open(save_path(), FileAccess.WRITE)
 	if f != null:
 		f.store_var(d)
 		f.close()
+	if Net.code != "":
+		Net.save_meta()
 	dirty = false
 	save_wait = 0.0
 
 func touch():
 	dirty = true
 
+# ---------- shared farm ----------
+
+func new_id():
+	return str(randi()) + str(randi() % 1000)
+
+# Adds the ids that older saves do not have.
+func tidy():
+	for o in d["objs"]:
+		if not o.has("id"):
+			o["id"] = new_id()
+	for o in d["orders"]:
+		if not o.has("id"):
+			o["id"] = new_id()
+	if not d.has("seq"):
+		d["seq"] = {}
+
+func open_farm():
+	var vol = volume()
+	var size = ui_size()
+	ui.reset()
+	if not load_game():
+		new_game()
+	d["vol"] = vol
+	d["ui"] = size
+	tidy()
+
+func obj_by(id):
+	for o in d["objs"]:
+		if o["id"] == id:
+			return o
+	return null
+
+func shared_copy():
+	var c = d.duplicate(true)
+	c.erase("vol")
+	c.erase("ui")
+	var p = world.placing
+	if p != null:
+		for i in range(d["objs"].size()):
+			if is_same(d["objs"][i], p["o"]):
+				if p["new"]:
+					c["objs"].remove_at(i)
+				else:
+					c["objs"][i]["x"] = p["x"]
+					c["objs"][i]["y"] = p["y"]
+				break
+	return c
+
+# Takes the farm from the server, then repeats our actions that it has not seen.
+func set_state(farm):
+	var p = world.placing
+	var at = Vector2.ZERO
+	if p != null:
+		at = Vector2(p["o"]["x"], p["o"]["y"])
+	var old = {}
+	for o in d["objs"]:
+		old[o["id"]] = o
+	var level = d["level"]
+	farm["vol"] = volume()
+	farm["ui"] = ui_size()
+	d = farm
+	tidy()
+	for i in range(d["objs"].size()):
+		var o = d["objs"][i]
+		if old.has(o["id"]):
+			var keep = old[o["id"]]
+			keep.clear()
+			keep.merge(o)
+			d["objs"][i] = keep
+	var seen = d["seq"].get(Net.uid, 0)
+	var left = []
+	quiet = true
+	for e in Net.pending:
+		if e[0] > seen:
+			left.append(e)
+			callv("op_" + e[1], e[2])
+			d["seq"][Net.uid] = e[0]
+	quiet = false
+	Net.pending = left
+	if p != null:
+		if p["new"]:
+			d["objs"].append(p["o"])
+		else:
+			p["x"] = p["o"]["x"]
+			p["y"] = p["o"]["y"]
+			p["o"]["x"] = int(at.x)
+			p["o"]["y"] = int(at.y)
+	if d["level"] > level:
+		sfx("level")
+		ui.level_up()
+	touch()
+
+# Every change to the farm goes through here so it can be shared.
+func run(op, args = []):
+	var ok = callv("op_" + op, args)
+	if ok and Net.code != "":
+		Net.push(op, args)
+	return ok
+
+# Forces an upload without changing anything.
+func op_touch():
+	return true
+
+func op_plant(id, crop):
+	var o = obj_by(id)
+	return o != null and plant(o, crop)
+
+func op_harvest(id):
+	var o = obj_by(id)
+	return o != null and ripe(o) and harvest(o)
+
+func op_collect(id):
+	var o = obj_by(id)
+	if o == null:
+		return 0
+	return pen_collect(o)
+
+func op_feed(id):
+	var o = obj_by(id)
+	if o == null:
+		return 0
+	return pen_feed(o)
+
+func op_animal(id, n):
+	var o = obj_by(id)
+	if o == null or o["an"].size() != n or n >= info(o)["cap"] or not pay(info(o)["ac"] * n):
+		return false
+	o["an"].append(0.0)
+	return true
+
+func op_make(id, r):
+	var o = obj_by(id)
+	return o != null and make(o, r)
+
+func op_made(id):
+	var o = obj_by(id)
+	if o == null:
+		return []
+	return collect_made(o)
+
+func op_slot(id, n):
+	var o = obj_by(id)
+	if o == null or o["slots"] != n or not pay(slot_cost(o)):
+		return false
+	o["slots"] += 1
+	return true
+
+func op_send(i, id):
+	return d["orders"][i]["id"] == id and send_order(i)
+
+func op_drop(i, id):
+	if d["orders"][i]["id"] != id:
+		return false
+	drop_order(i)
+	return true
+
+func op_list(slot, id, n, price, secs):
+	return list_sale(slot, id, n, price, secs)
+
+func op_sale(slot, k):
+	if not sold(slot) or d["stand"][slot].get("k", "") != k:
+		return 0
+	return take_sale(slot)
+
+func op_sell(id, n):
+	if have(id) < n:
+		return false
+	earn(n * quick_price(id))
+	take_item(id, n)
+	return true
+
+func op_cap(s, cap):
+	return d["cap"][s] == cap and upgrade_cap(s)
+
+func op_goal(i):
+	if d["goal"] != i or goal() == null:
+		return 0
+	return claim_goal()
+
+func op_place(t, id, x, y):
+	var o = make_obj(t, x, y)
+	o["id"] = id
+	if count(t) >= max_of(t) or not can_place(o, x, y) or not pay(cost_of(t)):
+		return false
+	d["objs"].append(o)
+	if D.THINGS[t]["k"] == "deco":
+		add_xp(2 + int(D.THINGS[t]["c"] / 20))
+	return true
+
+func op_move(id, x, y):
+	var o = obj_by(id)
+	if o == null or not can_place(o, x, y):
+		return false
+	o["x"] = x
+	o["y"] = y
+	touch()
+	return true
+
+func quick_price(id):
+	return max(1, int(D.ITEMS[id]["p"] * 0.6))
+
 # ---------- basics ----------
 
 func make_obj(t, x, y):
-	var o = {"t": t, "x": x, "y": y}
+	var o = {"t": t, "x": x, "y": y, "id": new_id()}
 	var k = D.THINGS[t]["k"]
 	if k == "field":
 		o["crop"] = ""
@@ -188,14 +401,15 @@ func add_xp(n):
 		up = true
 	if up:
 		sfx("level")
-		if ui != null:
+		if ui != null and not quiet:
 			ui.level_up()
 	touch()
 
 func pay(n):
 	if d["coins"] < n:
 		sfx("no")
-		ui.toast("Not enough coins")
+		if not quiet:
+			ui.toast("Not enough coins")
 		return false
 	d["coins"] -= n
 	touch()
@@ -415,7 +629,7 @@ func make_order(slot):
 		need[id] = n
 		value += n * p
 		xp += n * D.ITEMS[id]["xp"]
-	return {"need": need, "coins": int(value * randf_range(1.3, 1.6)) + 3, "xp": int(xp * 0.8) + 2, "at": 0.0, "who": randi_range(0, 11)}
+	return {"need": need, "coins": int(value * randf_range(1.3, 1.6)) + 3, "xp": int(xp * 0.8) + 2, "at": 0.0, "who": randi_range(0, 11), "id": new_id()}
 
 func send_order(i):
 	var o = d["orders"][i]
@@ -448,7 +662,7 @@ func list_sale(slot, id, n, price, secs):
 	if have(id) < n or not d["stand"][slot].is_empty():
 		return false
 	take_item(id, n)
-	d["stand"][slot] = {"id": id, "n": n, "coins": price, "end": now() + secs}
+	d["stand"][slot] = {"id": id, "n": n, "coins": price, "end": now() + secs, "k": new_id()}
 	return true
 
 func sold(slot):

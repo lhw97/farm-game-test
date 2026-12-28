@@ -44,6 +44,8 @@ var slide = ""
 var slide_val = 0.0
 var menu_org = Vector2.ZERO
 var menu_zoom = 1.0
+var typing = false
+var typed = ""
 
 func _ready():
 	S.ui = self
@@ -97,6 +99,15 @@ func close():
 	panel = ""
 	obj = null
 	pick_slot = -1
+
+func reset():
+	S.world.place_cancel()
+	S.world.cancel()
+	close()
+	tray = null
+	tip = null
+	down = null
+	seed_drag = ""
 
 func back():
 	if level_show:
@@ -219,7 +230,7 @@ func act(id, arg, at):
 		S.touch()
 		S.sfx("tap")
 	elif id == "goal":
-		var got = S.claim_goal()
+		var got = S.run("goal", [S.d["goal"]])
 		if got > 0:
 			S.sfx("coin")
 			fly("u_coin", at, "coin", 5)
@@ -250,16 +261,15 @@ func act(id, arg, at):
 	elif id == "store_sell":
 		var n = min(arg, S.have(store_sel))
 		if n > 0:
-			S.earn(n * quick_price(store_sel))
-			S.take_item(store_sel, n)
+			S.run("sell", [store_sel, n])
 			S.sfx("coin")
 			if S.have(store_sel) == 0:
 				store_sel = ""
 	elif id == "store_up":
-		if S.upgrade_cap(store_tab):
+		if S.run("cap", [store_tab, S.d["cap"][store_tab]]):
 			S.sfx("build")
 	elif id == "make":
-		if S.make(obj, arg):
+		if S.run("make", [obj["id"], arg]):
 			S.sfx("pop")
 		else:
 			S.sfx("no")
@@ -268,11 +278,10 @@ func act(id, arg, at):
 			else:
 				toast("Not enough ingredients")
 	elif id == "slot":
-		if S.pay(S.slot_cost(obj)):
-			obj["slots"] += 1
+		if S.run("slot", [obj["id"], obj["slots"]]):
 			S.sfx("build")
 	elif id == "collect":
-		var got = S.collect_made(obj)
+		var got = S.run("made", [obj["id"]])
 		if got.size() > 0:
 			S.sfx("pop")
 			for g in got:
@@ -280,18 +289,17 @@ func act(id, arg, at):
 		elif S.made(obj) > 0:
 			S.world.full(obj["q"][0]["r"])
 	elif id == "animal":
-		if S.pay(S.info(obj)["ac"] * obj["an"].size()):
-			obj["an"].append(0.0)
+		if S.run("animal", [obj["id"], obj["an"].size()]):
 			S.sfx("build")
 	elif id == "feed":
-		if S.pen_feed(obj) > 0:
+		if S.run("feed", [obj["id"]]) > 0:
 			S.sfx("plant")
 		else:
 			S.sfx("no")
 			toast("Make " + D.ITEMS[S.info(obj)["feed"]]["n"].to_lower() + " at the Feed mill")
 	elif id == "send":
 		var pay = S.d["orders"][arg]["coins"]
-		if S.send_order(arg):
+		if S.run("send", [arg, S.d["orders"][arg]["id"]]):
 			S.sfx("coin")
 			fly("u_coin", at, "coin", 5)
 			S.world.truck_at = S.world.clock
@@ -299,7 +307,7 @@ func act(id, arg, at):
 		else:
 			S.sfx("no")
 	elif id == "drop":
-		S.drop_order(arg)
+		S.run("drop", [arg, S.d["orders"][arg]["id"]])
 		S.sfx("tap")
 	elif id == "pick":
 		pick_slot = arg
@@ -319,16 +327,40 @@ func act(id, arg, at):
 		pick_slot = -1
 		S.sfx("tap")
 	elif id == "pick_ok":
-		if S.list_sale(pick_slot, pick_item, pick_n, sale_price(), sale_time()):
+		if S.run("list", [pick_slot, pick_item, pick_n, sale_price(), sale_time()]):
 			S.sfx("build")
 			pick_slot = -1
 	elif id == "sale":
-		S.take_sale(arg)
-		S.sfx("coin")
-		fly("u_coin", at, "coin", 5)
-
-func quick_price(id):
-	return max(1, int(D.ITEMS[id]["p"] * 0.6))
+		if S.run("sale", [arg, S.d["stand"][arg].get("k", "")]):
+			S.sfx("coin")
+			fly("u_coin", at, "coin", 5)
+	elif id == "co_new":
+		S.sfx("tap")
+		Net.start_create()
+	elif id == "co_type":
+		typing = true
+		typed = ""
+		S.sfx("tap")
+	elif id == "co_back":
+		typing = false
+		S.sfx("tap")
+	elif id == "co_del":
+		typed = typed.left(typed.length() - 1)
+		S.sfx("tap")
+	elif id == "co_key":
+		if typed.length() < 8:
+			typed += arg
+		S.sfx("tap")
+	elif id == "co_join":
+		S.sfx("tap")
+		Net.start_join(arg)
+	elif id == "co_copy":
+		DisplayServer.clipboard_set(Net.code)
+		S.sfx("tap")
+		toast("Code copied")
+	elif id == "co_leave":
+		S.sfx("tap")
+		Net.leave()
 
 func sale_price():
 	return max(1, int(round(D.ITEMS[pick_item]["p"] * pick_n * SALE[pick_mode][1])))
@@ -494,6 +526,8 @@ func _draw():
 		draw_pen()
 	elif panel == "settings":
 		draw_settings()
+	elif panel == "coop":
+		draw_coop()
 	end_menu()
 	draw_flies()
 	if level_show:
@@ -543,6 +577,19 @@ func draw_hud():
 	box(sr, Color("#ffe9b8"), 18, WOOD, 4)
 	icon("u_gear", sr.get_center(), 42)
 	add_hit(sr.grow(8), "open", "settings")
+	if Net.code != "":
+		var chip = Rect2(v.x - m - 136, t + 76, 136, 42)
+		if v.x < 640.0:
+			chip.position.y += 72.0
+		box(chip, CREAM, 21, WOOD, 4)
+		var dot = GREY
+		var word = "Offline"
+		if Net.online:
+			dot = GREEN
+			word = "Shared"
+		draw_circle(chip.position + Vector2(24, 21), 8.0, dot)
+		text(word, chip.position + Vector2(40, 21), 20)
+		add_hit(chip, "open", "coop")
 	var g = S.goal()
 	if g != null:
 		var val = min(S.goal_value(), g[2])
@@ -727,8 +774,52 @@ func slider(id, r, val, low, high):
 	add_hit(Rect2(r.position.x - 20.0, mid - 36.0, r.size.x + 40.0, 72), "slide", id)
 	return str(int(round(v * 100.0))) + "%"
 
+func draw_coop():
+	if typing and Net.code == "":
+		draw_keypad()
+		return
+	var r = frame("Play together", 660.0, 470.0)
+	var c = r.position + Vector2(r.size.x / 2.0, 0)
+	var wide = Vector2(420, 66)
+	if not Net.ready_to_use():
+		text("Shared farms are not set up yet", c + Vector2(0, 150), 26, DARK, 1)
+	elif Net.job != "":
+		text("Connecting...", c + Vector2(0, 150), 28, DARK, 1)
+	elif Net.code != "":
+		text("Give this code to your friend", c + Vector2(0, 28), 24, DARK, 1)
+		var b = Rect2(c + Vector2(-210, 56), Vector2(420, 92))
+		box(b, PAPER, 20, GOLD, 4)
+		text(Net.code.left(4) + " " + Net.code.right(4), b.get_center(), 46, DARK, 1)
+		button("co_copy", null, Rect2(c + Vector2(-210, 172), wide), "Copy code")
+		button("co_leave", null, Rect2(c + Vector2(-210, 256), wide), "Go to my solo farm", WOOD)
+		text_fit("You can come back with the same code", c + Vector2(0, 344), 20, r.size.x, Color("#8a5a10"), 1)
+	else:
+		text_fit("Your solo farm is kept on this device", c + Vector2(0, 28), 24, r.size.x, DARK, 1)
+		button("co_new", null, Rect2(c + Vector2(-210, 64), wide), "Share this farm")
+		button("co_type", null, Rect2(c + Vector2(-210, 154), wide), "Enter a code", GOLD)
+		if Net.last_code != "":
+			button("co_join", Net.last_code, Rect2(c + Vector2(-210, 244), wide), "Return to " + Net.last_code.left(4) + " " + Net.last_code.right(4), WOOD)
+
+func draw_keypad():
+	var r = frame("Enter a code", 660.0, 620.0)
+	var c = r.position + Vector2(r.size.x / 2.0, 0)
+	if Net.job != "":
+		text("Connecting...", c + Vector2(0, 200), 28, DARK, 1)
+		return
+	for i in range(8):
+		var b = Rect2(r.position + Vector2(8.0 + i * 72.0 + int(i / 4) * 16.0, 0), Vector2(64, 72))
+		box(b, PAPER, 14, GOLD, 3)
+		if i < typed.length():
+			text(typed[i], b.get_center(), 38, DARK, 1)
+	for i in range(32):
+		var k = Rect2(r.position + Vector2((i % 8) * 75.5, 92.0 + int(i / 8) * 80.0), Vector2(70, 70))
+		button("co_key", Net.ABC[i], k, Net.ABC[i], WOOD)
+	button("co_back", null, Rect2(r.position + Vector2(0, 428), Vector2(180, 66)), "Back", WOOD)
+	button("co_del", null, Rect2(r.position + Vector2(196, 428), Vector2(180, 66)), "Delete", RED)
+	button("co_join", typed, Rect2(r.position + Vector2(392, 428), Vector2(210, 66)), "Join", GREEN, typed.length() == 8)
+
 func draw_settings():
-	var r = frame("Settings", 660.0, 400.0)
+	var r = frame("Settings", 660.0, 490.0)
 	var a = r.position + Vector2(0, 14)
 	var w = r.size.x
 	icon("u_gear", a + Vector2(34, 34), 56)
@@ -742,7 +833,7 @@ func draw_settings():
 	add_hit(Rect2(b, Vector2(72, 68)), "mute")
 	text("Volume", b + Vector2(76, 34), 26)
 	text(slider("vol", Rect2(b.x + 30.0, b.y + 66.0, w - 60.0, 60), S.volume(), 0.0, 1.0), b + Vector2(w - 12.0, 34), 26, DARK, 2)
-
+	button("open", "coop", Rect2(r.position.x + 30.0, r.position.y + 304.0, w - 60.0, 66), "Play together")
 
 func draw_shop():
 	var r = big_frame("Shop", 1000.0)
@@ -819,7 +910,7 @@ func draw_store():
 		var n = S.have(store_sel)
 		icon("i_" + store_sel, b.position + Vector2(50, 43), 64)
 		text(D.ITEMS[store_sel]["n"] + " x" + str(n), b.position + Vector2(96, 43), 26)
-		var p = quick_price(store_sel)
+		var p = S.quick_price(store_sel)
 		var bx = b.end.x - 400.0
 		var bw = 180.0
 		if tall():

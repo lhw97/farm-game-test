@@ -208,7 +208,7 @@ func key_of(o):
 
 func reap(o):
 	var c = o["crop"]
-	if S.harvest(o):
+	if S.run("harvest", [o["id"]]):
 		pop(o)
 		S.sfx("reap", randf_range(0.9, 1.15))
 		S.ui.fly("i_" + c, to_screen(center_of(o)), "store", 2)
@@ -252,7 +252,7 @@ func next_empty(last):
 	return best
 
 func sow(o, crop):
-	if o != null and o["t"] == "field" and o["crop"] == "" and S.plant(o, crop):
+	if o != null and o["t"] == "field" and o["crop"] == "" and S.run("plant", [o["id"], crop]):
 		pop(o)
 		S.sfx("plant", randf_range(0.9, 1.15))
 		return true
@@ -271,7 +271,7 @@ func tap(o):
 		else:
 			S.ui.show_tip(o)
 	elif i["k"] == "pen":
-		var n = S.pen_collect(o)
+		var n = S.run("collect", [o["id"]])
 		if n > 0:
 			S.sfx("pop")
 			pop(o)
@@ -279,14 +279,14 @@ func tap(o):
 		elif S.pen_ready(o) > 0:
 			full(i["give"])
 		elif S.pen_hungry(o) > 0 and S.have(i["feed"]) > 0:
-			var fed = S.pen_feed(o)
+			var fed = S.run("feed", [o["id"]])
 			S.sfx("plant")
 			pop(o)
 			S.ui.toast("Fed " + str(fed))
 		else:
 			S.ui.open("pen", o)
 	elif i["k"] == "make":
-		var got = S.collect_made(o)
+		var got = S.run("made", [o["id"]])
 		if got.size() > 0:
 			S.sfx("pop")
 			pop(o)
@@ -347,18 +347,26 @@ func place_confirm():
 		S.sfx("no")
 		return
 	if placing["new"]:
-		if not S.pay(place_cost()):
+		if S.d["coins"] < place_cost():
+			S.pay(place_cost())
+			return
+		placing = null
+		erase_obj(o)
+		if not S.run("place", [o["t"], o["id"], o["x"], o["y"]]):
+			S.sfx("no")
 			return
 		S.sfx("build")
-		placing = null
 		pop(o)
-		if S.info(o)["k"] == "deco":
-			S.add_xp(2 + int(S.info(o)["c"] / 20))
 		if o["t"] == "field" and S.count("field") < S.max_of("field") and S.d["coins"] >= S.cost_of("field"):
 			begin_new("field", Vector2(o["x"] + 0.5, o["y"] + 1.5))
 	else:
-		S.sfx("build")
+		var x = o["x"]
+		var y = o["y"]
+		o["x"] = placing["x"]
+		o["y"] = placing["y"]
 		placing = null
+		S.run("move", [o["id"], x, y])
+		S.sfx("build")
 	S.touch()
 
 func place_cancel():
