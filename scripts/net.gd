@@ -2,6 +2,7 @@ extends Node
 # Shared farm: uploads the farm with a revision number and replays local actions after a conflict.
 
 const C = preload("res://scripts/net_config.gd")
+const J = preload("res://scripts/net_js.gd")
 const META = "user://net.save"
 const HOME = "HOMEFARM"
 const LOGIN = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key="
@@ -11,6 +12,16 @@ const RENEW = "https://securetoken.googleapis.com/v1/token?key="
 var http = null
 var kind = ""
 var sent = 0
+var sent_rev = 0
+var dev = ""
+var live = false
+var opened = ""
+var pull_at = 0.0
+var beat_at = 0.0
+var watch_at = 0.0
+var retry_at = 0.0
+var people = {}
+var friends = []
 var sent_at = 0.0
 var wait = 0.0
 var idle = 0.0
@@ -51,14 +62,20 @@ func _ready():
 				uid = m.get("uid", "")
 				pending = m.get("pending", [])
 				email = m.get("email", "")
+				dev = m.get("dev", "")
 				if email == "":
 					refresh = ""
+	if dev == "":
+		dev = str(randi()) + str(randi() % 1000)
+		save_meta()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval(J.CODE, true)
 	read_return()
 
 func save_meta():
 	var f = FileAccess.open(META, FileAccess.WRITE)
 	if f != null:
-		f.store_var({"code": code, "refresh": refresh, "uid": uid, "email": email, "pending": pending})
+		f.store_var({"code": code, "refresh": refresh, "uid": uid, "dev": dev, "email": email, "pending": pending})
 		f.close()
 
 func ready_to_use():
@@ -114,8 +131,11 @@ func sign_out():
 	save_meta()
 
 func push(op, args):
-	var n = S.d["seq"].get(uid, 0) + 1
-	S.d["seq"][uid] = n
+	# Counted per device, so one account can play on two devices.
+	var n = S.d["seq"].get(dev, 0) + 1
+	if pending.size() > 0:
+		n = max(n, pending[-1][0] + 1)
+	S.d["seq"][dev] = n
 	pending.append([n, op, args])
 
 func start_create():
@@ -124,6 +144,7 @@ func start_create():
 
 func leave():
 	S.save_game()
+	hang_up()
 	code = ""
 	pending = []
 	online = false
@@ -144,6 +165,7 @@ func _process(delta):
 		leaving -= delta
 		if leaving <= 0.0:
 			open_google()
+	live_step(delta)
 	if google != "" and kind == "" and wait <= 0.0:
 		var post = "access_token=" + google.uri_encode() + "&providerId=google.com"
 		google = ""
@@ -171,10 +193,11 @@ func step():
 	elif stale:
 		send("full", farm_url(code), HTTPClient.METHOD_GET, "")
 	elif pending.size() > 0:
-		if idle > 0.6:
-			sent = pending.size()
-			send("put", farm_url(code) + "&print=silent", HTTPClient.METHOD_PUT, pack(rev + 1))
-	elif idle > 2.0:
+		if idle > 0.12:
+			sent = pending[-1][0]
+			sent_rev = rev + 1
+			send("put", farm_url(code) + "&print=silent", HTTPClient.METHOD_PUT, pack(sent_rev))
+	elif idle > 20.0 or (idle > 2.0 and not live):
 		send("rev", farm_url(code, "/rev"), HTTPClient.METHOD_GET, "")
 
 func pack(n):
@@ -192,7 +215,7 @@ func send(k, url, method, body, type = "application/json"):
 
 func fail(why = "Can't connect. Check your internet."):
 	online = false
-	wait = 8.0
+	wait = 3.0
 	if job != "":
 		job = ""
 		if why != last_why:
@@ -236,7 +259,8 @@ func on_done(result, status, _heads, body):
 		save_meta()
 		return
 	if k == "put" and code != "" and not good:
-		stale = true
+		if rev < sent_rev:
+			stale = true
 		return
 	if k == "create" and not good:
 		job = ""
@@ -272,20 +296,145 @@ func on_done(result, status, _heads, body):
 	elif (k == "full" or k == "rev") and v == null and code != "":
 		gone()
 	elif k == "full" and typeof(v) == TYPE_DICTIONARY and code != "":
-		var farm = read_farm(v)
-		if farm != null:
-			rev = int(v["rev"])
-			stale = false
-			online = true
-			S.set_state(farm)
+		stale = false
+		online = true
+		take_farm(v)
 	elif k == "put" and code != "":
-		rev += 1
-		pending = pending.slice(sent)
+		rev = max(rev, sent_rev)
+		while pending.size() > 0 and pending[0][0] <= sent:
+			pending.remove_at(0)
 		online = true
 	elif k == "rev" and code != "":
 		online = true
 		if int(v) != rev:
 			stale = true
+
+func take_farm(v):
+	if int(v["rev"]) <= rev:
+		return
+	var farm = read_farm(v)
+	if farm != null:
+		rev = int(v["rev"])
+		S.set_state(farm)
+
+# ---------- live updates ----------
+
+func web(line):
+	return JavaScriptBridge.eval(line, true)
+
+func live_step(delta):
+	if not OS.has_feature("web") or code != HOME:
+		return
+	pull_at -= delta
+	beat_at -= delta
+	watch_at -= delta
+	retry_at -= delta
+	if token != "" and timed and opened != token and retry_at <= 0.0 and Time.get_unix_time_from_system() < token_end:
+		opened = token
+		web("farmNet.open('farm'," + JSON.stringify(farm_url(code)) + ")")
+		watch_at = 0.0
+		beat_at = 0.0
+	if opened != "" and watch_at <= 0.0:
+		watch_at = 3600.0
+		web("farmNet.open('online'," + JSON.stringify(C.DB_URL.trim_suffix("/") + "/online.json?auth=" + token) + ")")
+	if opened != "" and beat_at <= 0.0:
+		beat_at = 15.0
+		var body = JSON.stringify({"name": my_name(), "at": {".sv": "timestamp"}})
+		web("farmNet.beat(" + JSON.stringify(C.DB_URL.trim_suffix("/") + "/online/" + uid + ".json?auth=" + token) + "," + JSON.stringify(body) + ")")
+	if pull_at <= 0.0:
+		pull_at = 0.05
+		var got = web("farmNet.pull()")
+		if typeof(got) == TYPE_STRING and got != "":
+			for e in JSON.parse_string(got):
+				on_live(e[0], e[1], e[2])
+				if code == "":
+					return
+		count_friends()
+
+func on_live(who, what, raw):
+	if who == "app":
+		retry_at = 0.0
+		beat_at = 0.0
+		stale = true
+		wait = 0.0
+	elif who == "farm" and (what == "end" or what == "drop"):
+		live = false
+		if what == "end":
+			opened = ""
+			token = ""
+			retry_at = 10.0
+	elif who == "online" and what == "end":
+		people = {}
+		watch_at = 60.0
+	elif what == "put" or what == "patch":
+		var v = JSON.parse_string(raw)
+		if typeof(v) != TYPE_DICTIONARY:
+			return
+		if who == "online":
+			on_people(what, v["path"], v["data"])
+			return
+		live = true
+		if what == "put" and v["path"] == "/":
+			if v["data"] == null:
+				gone()
+			elif typeof(v["data"]) == TYPE_DICTIONARY and v["data"].has("rev"):
+				online = true
+				stale = false
+				take_farm(v["data"])
+		else:
+			stale = true
+
+func on_people(what, path, data):
+	var at = path.split("/")
+	if path == "/":
+		if what == "put":
+			people = {}
+		if data != null:
+			for k in data:
+				people[k] = data[k]
+	elif at.size() == 2 and what == "put":
+		if data == null:
+			people.erase(at[1])
+		else:
+			people[at[1]] = data
+	elif people.has(at[1]):
+		if at.size() == 3:
+			people[at[1]][at[2]] = data
+		else:
+			for k in data:
+				people[at[1]][k] = data[k]
+
+func my_name():
+	var s = email.split("@")[0]
+	var short = s.rstrip("0123456789")
+	if short.length() >= 2:
+		s = short
+	return s.left(12)
+
+# Someone counts as online when their last heartbeat is under 40 seconds old.
+func count_friends():
+	var now = []
+	for k in people:
+		var p = people[k]
+		if k == uid or typeof(p) != TYPE_DICTIONARY or p.get("at", null) == null:
+			continue
+		if S.now() - float(p["at"]) / 1000.0 < 40.0:
+			now.append(str(p.get("name", "Friend")))
+	for s in now:
+		if not friends.has(s):
+			S.ui.toast(s + " is here")
+	for s in friends:
+		if not now.has(s):
+			S.ui.toast(s + " left")
+	friends = now
+
+func hang_up():
+	if OS.has_feature("web"):
+		web("farmNet.bye();farmNet.u='';farmNet.shut('farm');farmNet.shut('online')")
+	live = false
+	opened = ""
+	people = {}
+	friends = []
 
 # The shared farm was deleted in Firebase, so go back to the solo farm.
 func gone():

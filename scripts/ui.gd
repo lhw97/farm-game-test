@@ -575,6 +575,13 @@ func draw_hud():
 		draw_circle(chip.position + Vector2(24, 21), 8.0, dot)
 		text(word, chip.position + Vector2(40, 21), 20)
 		add_hit(chip, "open", "coop")
+		for f in Net.friends:
+			var fw = text_w(f, 20) + 58.0
+			chip = Rect2(v.x - m - fw, chip.position.y + 48.0, fw, 42)
+			box(chip, Color("#f1ffd9"), 21, GREEN, 4)
+			draw_circle(chip.position + Vector2(24, 21), 8.0 + sin(clock * 4.0), GREEN)
+			text(f, chip.position + Vector2(40, 21), 20)
+			add_hit(chip, "open", "coop")
 	var g = S.goal()
 	if g != null:
 		var val = min(S.goal_value(), g[2])
@@ -783,7 +790,11 @@ func draw_coop():
 			line = "Saving..."
 		text("You are on the shared farm", c + Vector2(0, 60), 28, DARK, 1)
 		text(line, c + Vector2(0, 104), 22, Color("#3f8a22"), 1)
-		text_fit("It opens by itself while you are signed in", c + Vector2(0, 160), 20, r.size.x, soft, 1)
+		var who = "Nobody else is online"
+		if Net.friends.size() > 0:
+			who = "Online now: " + ", ".join(PackedStringArray(Net.friends))
+		text_fit(who, c + Vector2(0, 160), 24, r.size.x, DARK, 1)
+		text_fit("It opens by itself while you are signed in", c + Vector2(0, 204), 20, r.size.x, soft, 1)
 	elif Net.empty and Net.job != "create":
 		text("There is no shared farm yet", c + Vector2(0, 26), 26, DARK, 1)
 		text_fit("Start it with the farm on this device?", c + Vector2(0, 66), 22, r.size.x, DARK, 1)

@@ -204,14 +204,14 @@ func set_state(farm):
 			keep.clear()
 			keep.merge(o)
 			d["objs"][i] = keep
-	var seen = d["seq"].get(Net.uid, 0)
+	var seen = d["seq"].get(Net.dev, 0)
 	var left = []
 	quiet = true
 	for e in Net.pending:
 		if e[0] > seen:
 			left.append(e)
 			callv("op_" + e[1], e[2])
-			d["seq"][Net.uid] = e[0]
+			d["seq"][Net.dev] = e[0]
 	quiet = false
 	Net.pending = left
 	if p != null:
