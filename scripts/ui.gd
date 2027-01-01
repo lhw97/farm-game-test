@@ -341,11 +341,17 @@ func act(id, arg, at):
 	elif id == "sp_start":
 		if S.run("sp_start", [arg]):
 			S.sfx("level")
+	elif id == "sp_more":
+		if S.run("sp_more", [S.d["specials"].size()]):
+			S.sfx("build")
+	elif id == "sp_fast":
+		if S.run("sp_fast", [S.d["sp_fast"]]):
+			S.sfx("build")
 	elif id == "sp_new":
 		S.run("sp_new", [arg])
 		S.sfx("tap")
 	elif id == "sp_send":
-		var prize = S.d["special"]["coins"]
+		var prize = S.d["specials"][S.special_by(arg)]["coins"]
 		if S.run("sp_send", [arg]):
 			S.sfx("level")
 			fly("u_coin", at, "coin", 5)
@@ -573,8 +579,7 @@ func _draw():
 			size -= 1
 		var w = text_w(msg, size) + 56.0
 		var y = 172.0 + safe_y(false)
-		if S.special_state() == "run":
-			y += 56.0
+		y += 52.0 * S.specials_in("run")
 		if panel != "":
 			y = 14.0 + safe_y(false)
 		var r = Rect2((view().x - w) / 2.0, y, w, 54)
@@ -654,10 +659,13 @@ func draw_hud():
 			text(g[0], r.position + Vector2(17, 23), 20)
 			bar(Rect2(r.position + Vector2(16, 42), Vector2(w - 110.0, 18)), float(val) / g[2], GREEN)
 			text(str(val) + "/" + str(g[2]), r.position + Vector2(w - 16.0, 51), 20, DARK, 2)
-	if S.special_state() == "run":
-		var sp = S.d["special"]
+	var py = t + 168.0
+	for sp in S.d["specials"]:
+		if S.special_state(sp) != "run":
+			continue
 		var left = sp["end"] - S.now()
-		var pill = Rect2(m, t + 168, 190, 46)
+		var pill = Rect2(m, py, 190, 46)
+		py += 52.0
 		var tone = CREAM
 		if S.has_all(sp["need"]):
 			tone = Color("#d9f2c4")
@@ -670,7 +678,7 @@ func draw_hud():
 	if tray == null:
 		round_button(Vector2(m + 48, by), "u_shop", "shop", "Shop")
 		round_button(Vector2(v.x - m - 48, by), "u_store", "store", "Storage")
-		round_button(Vector2(v.x - m - 158, by), "u_orders", "orders", "Orders", S.orders_ready() + int(S.special_state() == "offer"))
+		round_button(Vector2(v.x - m - 158, by), "u_orders", "orders", "Orders", S.orders_ready() + S.specials_in("offer"))
 		if Net.code == Net.HOME:
 			round_button(Vector2(v.x - m - 48, by - 112.0), "u_chat", "chat", "Chat", Net.unread)
 
@@ -1089,14 +1097,14 @@ func draw_orders():
 	if tall():
 		cols = 2
 		fw = 734.0
-		fh = 954.0
+		fh = 992.0
 	var r = frame("Orders", fw, fh)
 	var tabs = [["a", "Orders 1-6"], ["b", "Orders 7-12"], ["s", "Special"]]
 	var tw = min(220.0, (r.size.x - 24.0) / 3.0)
 	for i in range(3):
 		var tr = Rect2(r.position + Vector2(i * (tw + 12.0), 0), Vector2(tw, 54))
 		tab("order_tab", tabs[i][0], tr, tabs[i][1], order_tab == tabs[i][0])
-		if tabs[i][0] == "s" and S.special_state() == "offer":
+		if tabs[i][0] == "s" and S.specials_in("offer") > 0:
 			draw_circle(tr.position + Vector2(tw - 8.0, 6), 11, Color.WHITE)
 			draw_circle(tr.position + Vector2(tw - 8.0, 6), 8, RED)
 	if order_tab == "s":
@@ -1152,58 +1160,106 @@ func draw_orders():
 		add_hit(tr, "drop", i)
 
 func draw_special(r):
-	var s = S.d["special"]
-	var st = S.special_state()
-	var b = Rect2(r.position + Vector2(0, 70), Vector2(r.size.x, 440))
+	if not S.unlocked(D.SPECIAL["l"]):
+		var mid = r.position + Vector2(r.size.x / 2.0, 250)
+		icon("u_lock", mid, 90)
+		text("Special orders start at level " + str(D.SPECIAL["l"]), mid + Vector2(0, 90), 26, DARK, 1)
+		return
+	var cols = 3
+	if tall():
+		cols = 2
+	var own = S.d["specials"].size()
+	for i in range(3):
+		var b = Rect2(r.position + Vector2((i % cols) * 346.0, 66.0 + int(i / cols) * 412.0), Vector2(332, 400))
+		if i < own:
+			draw_special_card(b, S.d["specials"][i])
+			continue
+		box(b, Color("#efdfb8"), 20, Color("#dcc592"), 3)
+		var c = b.get_center()
+		if i == own:
+			var cost = D.MORE_SPECIALS[i - 1]
+			icon("u_goldstar", c + Vector2(0, -80), 96)
+			text("One more special", c + Vector2(0, 10), 24, DARK, 1)
+			text("order at a time", c + Vector2(0, 42), 24, DARK, 1)
+			button("sp_more", null, Rect2(b.position + Vector2(66, 320), Vector2(200, 60)), str(cost), GREEN, S.d["coins"] >= cost, "u_coin")
+		else:
+			icon("u_lock", c, 60, Color(1, 1, 1, 0.5))
+	var n = S.d["sp_fast"]
+	var w = Rect2(r.position + Vector2(0, 478), Vector2(r.size.x, 96))
+	var words = w.position + Vector2(100, 0)
+	var bb = Rect2(w.end - Vector2(216, 78), Vector2(200, 60))
+	var ic = w.position + Vector2(52, 48)
+	if tall():
+		w = Rect2(r.position + Vector2(346, 478), Vector2(332, 400))
+		words = w.position + Vector2(36, 160)
+		bb = Rect2(w.position + Vector2(66, 320), Vector2(200, 60))
+		ic = w.position + Vector2(166, 86)
+	box(w, PAPER, 20, Color("#dcc592"), 3)
+	icon("u_clock", ic, 64)
+	text("Shorter wait", words + Vector2(0, 24), 24)
+	text(fmt(S.special_wait(D.SPECIAL["rest"])) + " between orders", words + Vector2(0, 52), 20, Color("#8a5a10"))
+	for q in range(D.FASTER_SPECIALS.size()):
+		var dot = Color("#e3d3ae")
+		if q < n:
+			dot = GREEN
+		box(Rect2(words + Vector2(q * 28.0, 70), Vector2(24, 12)), dot, 6)
+	if n >= D.FASTER_SPECIALS.size():
+		text("Full", bb.get_center(), 24, Color("#3f8a22"), 1)
+	else:
+		button("sp_fast", null, bb, str(D.FASTER_SPECIALS[n]), GREEN, S.d["coins"] >= D.FASTER_SPECIALS[n], "u_coin")
+
+func draw_special_card(b, s):
+	var st = S.special_state(s)
 	var c = b.position + Vector2(b.size.x / 2.0, 0)
+	var go = Rect2(b.position + Vector2(46, 320), Vector2(240, 60))
 	var soft = Color("#8a5a10")
 	if st == "run" and S.has_all(s["need"]):
-		box(b, Color("#f1ffd9"), 22, GREEN, 5)
+		box(b, Color("#f1ffd9"), 20, GREEN, 5)
+	elif st == "wait":
+		box(b, Color("#efdfb8"), 20, Color("#dcc592"), 3)
 	else:
-		box(b, PAPER, 22, GOLD, 5)
-	if st == "locked":
-		icon("u_lock", c + Vector2(0, 150), 90)
-		text("Special orders start at level " + str(D.SPECIAL["l"]), c + Vector2(0, 240), 26, DARK, 1)
-		return
+		box(b, PAPER, 20, GOLD, 5)
 	if st == "wait":
-		icon("u_clock", c + Vector2(0, 150), 90)
-		text("Next special order in " + fmt(s["at"] - S.now()), c + Vector2(0, 240), 26, DARK, 1)
+		icon("u_clock", c + Vector2(0, 150), 76)
+		text("Next one in", c + Vector2(0, 222), 24, DARK, 1)
+		text(fmt(s["at"] - S.now()), c + Vector2(0, 258), 28, DARK, 1)
 		return
 	if st == "lost":
-		icon("u_clock", c + Vector2(0, 110), 90, Color(1, 0.6, 0.55))
-		text("Time ran out", c + Vector2(0, 190), 32, RED, 1)
-		text_fit("You keep your items. Another one comes in a few minutes.", c + Vector2(0, 240), 22, b.size.x - 40.0, DARK, 1)
-		button("sp_new", s["id"], Rect2(c + Vector2(-100, 320), Vector2(200, 66)), "OK")
+		icon("u_clock", c + Vector2(0, 110), 76, Color(1, 0.6, 0.55))
+		text("Time ran out", c + Vector2(0, 186), 28, RED, 1)
+		text("You keep your items", c + Vector2(0, 230), 20, DARK, 1)
+		button("sp_new", s["id"], go, "OK")
 		return
-	text(NAMES[s["who"]] + " needs help fast!", c + Vector2(0, 44), 30, DARK, 1)
+	text(NAMES[s["who"]] + " needs help fast!", c + Vector2(0, 36), 23, DARK, 1)
 	if st == "offer":
-		icon("u_goldstar", c + Vector2(0, 142), 120.0 + sin(clock * 3.0) * 5.0)
-		text("About 3 times the usual pay", c + Vector2(0, 228), 26, Color("#3f8a22"), 1)
-		text("Time limit: " + fmt(s["secs"]), c + Vector2(0, 268), 24, DARK, 1)
-		text_fit("You see what is needed once the clock starts", c + Vector2(0, 304), 20, b.size.x - 40.0, soft, 1)
-		button("sp_start", s["id"], Rect2(c + Vector2(-130, 342), Vector2(260, 70)), "Start", GOLD, true, "u_clock")
+		icon("u_goldstar", c + Vector2(0, 118), 94.0 + sin(clock * 3.0) * 4.0)
+		text("About 3x the usual pay", c + Vector2(0, 196), 22, Color("#3f8a22"), 1)
+		text("Time limit: " + fmt(s["secs"]), c + Vector2(0, 232), 22, DARK, 1)
+		text("The list shows when", c + Vector2(0, 268), 18, soft, 1)
+		text("the clock starts", c + Vector2(0, 290), 18, soft, 1)
+		button("sp_start", s["id"], go, "Start", GOLD, true, "u_clock")
 		return
 	var left = s["end"] - S.now()
 	var tone = GREEN
 	if left < 60.0:
 		tone = RED
-	bar(Rect2(b.position + Vector2(40, 84), Vector2(b.size.x - 80.0, 34)), left / s["secs"], tone)
-	text(fmt(left), c + Vector2(0, 101), 22, DARK, 1)
+	bar(Rect2(b.position + Vector2(24, 62), Vector2(b.size.x - 48.0, 32)), left / s["secs"], tone)
+	text(fmt(left), c + Vector2(0, 78), 21, DARK, 1)
 	var k = s["need"].size()
 	var n = 0
 	for id in s["need"]:
-		var x = c.x + (n - (k - 1) / 2.0) * 170.0
+		var x = c.x + (n - (k - 1) / 2.0) * 100.0
 		n += 1
-		icon("i_" + id, Vector2(x, b.position.y + 190.0), 96)
+		icon("i_" + id, Vector2(x, b.position.y + 156.0), 74)
 		var col = RED
 		if S.have(id) >= s["need"][id]:
 			col = Color("#3f8a22")
-		text(str(S.have(id)) + "/" + str(s["need"][id]), Vector2(x, b.position.y + 258.0), 28, col, 1)
-	icon("u_coin", c + Vector2(-120, 312), 44)
-	text(str(s["coins"]), c + Vector2(-92, 312), 32)
-	icon("u_star", c + Vector2(56, 312), 44)
-	text(str(s["xp"]), c + Vector2(84, 312), 32)
-	button("sp_send", s["id"], Rect2(c + Vector2(-130, 350), Vector2(260, 70)), "Send", GREEN, S.has_all(s["need"]))
+		text(str(S.have(id)) + "/" + str(s["need"][id]), Vector2(x, b.position.y + 212.0), 23, col, 1)
+	icon("u_coin", c + Vector2(-112, 272), 38)
+	text(str(s["coins"]), c + Vector2(-88, 272), 26)
+	icon("u_star", c + Vector2(36, 272), 38)
+	text(str(s["xp"]), c + Vector2(60, 272), 26)
+	button("sp_send", s["id"], go, "Send", GREEN, S.has_all(s["need"]))
 
 func draw_stand():
 	var r = big_frame("Farm stand", 960.0)

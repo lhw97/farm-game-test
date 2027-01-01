@@ -16,6 +16,10 @@ const MORE_ORDERS = [150, 600, 1350, 2400, 3750, 5400]
 # Special orders: unlock level, time limit in seconds, pay compared to normal prices, rest time.
 const SPECIAL = {"l": 3, "min": 300, "max": 900, "coins": 5.0, "xp": 3.0, "rest": 600, "retry": 300}
 
+# Cost of the 2nd and 3rd special order, and of each 10% cut in the wait between them.
+const MORE_SPECIALS = [1500, 5000]
+const FASTER_SPECIALS = [400, 900, 1600, 2500, 3600]
+
 # name, storage, price, xp
 const ITEMS = {
 	"wheat": {"n": "Wheat", "s": "silo", "p": 3, "xp": 1},

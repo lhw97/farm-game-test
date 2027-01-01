@@ -84,7 +84,7 @@ func new_game():
 	d = {
 		"v": 1, "coins": 100, "xp": 0, "level": 1, "vol": 0.8, "ui": 1.0,
 		"items": {"wheat": 4}, "cap": {"silo": 50, "barn": 50},
-		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0, "land": 0, "special": new_special(0.0), "cap100": true,
+		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0, "land": 0, "specials": [new_special(0.0)], "sp_fast": 0, "cap100": true,
 	}
 	var start = [["house", 5, 1], ["barn", 8, 1], ["silo", 11, 1], ["board", 14, 5], ["stand", 14, 9]]
 	for s in start:
@@ -152,8 +152,10 @@ func tidy():
 	for o in d["objs"]:
 		if o.has("up") and not o["up"].has("luck"):
 			o["up"]["luck"] = 0
-	if not d.has("special"):
-		d["special"] = new_special(0.0)
+	if not d.has("specials"):
+		d["specials"] = [d.get("special", new_special(0.0))]
+		d["sp_fast"] = 0
+	d.erase("special")
 	# One time: storage upgrades bought at +25 now count as +100.
 	if not d.has("cap100"):
 		d["cap100"] = true
@@ -329,17 +331,35 @@ func op_more_orders(n):
 	return true
 
 func op_sp_start(id):
-	return d["special"]["id"] == id and start_special()
+	var i = special_by(id)
+	return i >= 0 and start_special(d["specials"][i])
 
 func op_sp_send(id):
-	return d["special"]["id"] == id and send_special()
+	var i = special_by(id)
+	return i >= 0 and send_special(i)
 
 func op_sp_new(id):
-	var s = d["special"]
-	if s["id"] != id or special_state() != "lost":
+	var i = special_by(id)
+	if i < 0 or special_state(d["specials"][i]) != "lost":
 		return false
-	d["special"] = new_special(s["end"] + D.SPECIAL["retry"])
+	d["specials"][i] = new_special(d["specials"][i]["end"] + special_wait(D.SPECIAL["retry"]))
 	touch()
+	return true
+
+func op_sp_more(n):
+	if d["specials"].size() != n or n > D.MORE_SPECIALS.size() or not pay(D.MORE_SPECIALS[n - 1]):
+		return false
+	d["specials"].append(new_special(0.0))
+	return true
+
+# Orders that are already waiting get the shorter wait too.
+func op_sp_fast(n):
+	if d["sp_fast"] != n or n >= D.FASTER_SPECIALS.size() or not pay(D.FASTER_SPECIALS[n]):
+		return false
+	d["sp_fast"] += 1
+	for s in d["specials"]:
+		if special_state(s) == "wait":
+			s["at"] = now() + (s["at"] - now()) * (10.0 - d["sp_fast"]) / (10.0 - n)
 	return true
 
 func op_send(i, id):
@@ -819,8 +839,9 @@ func orders_ready():
 	for o in d["orders"]:
 		if o["at"] <= now() and has_all(o["need"]):
 			n += 1
-	if special_state() == "run" and has_all(d["special"]["need"]):
-		n += 1
+	for s in d["specials"]:
+		if special_state(s) == "run" and has_all(s["need"]):
+			n += 1
 	return n
 
 # ---------- special timed order ----------
@@ -830,8 +851,7 @@ func new_special(at):
 	return {"id": new_id(), "at": at, "secs": secs, "who": randi_range(0, 11)}
 
 # locked, wait, offer, run or lost
-func special_state():
-	var s = d["special"]
+func special_state(s):
 	if not unlocked(D.SPECIAL["l"]):
 		return "locked"
 	if s.has("need"):
@@ -841,6 +861,23 @@ func special_state():
 	if now() < s["at"]:
 		return "wait"
 	return "offer"
+
+func special_by(id):
+	for i in range(d["specials"].size()):
+		if d["specials"][i]["id"] == id:
+			return i
+	return -1
+
+func specials_in(state):
+	var n = 0
+	for s in d["specials"]:
+		if special_state(s) == state:
+			n += 1
+	return n
+
+# The wait gets 10% shorter with each upgrade.
+func special_wait(secs):
+	return secs * (1.0 - 0.1 * d["sp_fast"])
 
 # Seconds needed to get one of an item from nothing.
 func effort(id):
@@ -872,10 +909,9 @@ func special_amount(id, secs):
 			time = float(info(o)["t"])
 	return clampi(int(animals * max(1, int((work - effort(id)) / time)) * 0.7), 1, 12)
 
-func start_special():
-	if special_state() != "offer":
+func start_special(s):
+	if special_state(s) != "offer":
 		return false
-	var s = d["special"]
 	var pool = []
 	for id in orderable():
 		if effort(id) < s["secs"] * 0.6:
@@ -897,13 +933,13 @@ func start_special():
 	touch()
 	return true
 
-func send_special():
-	var s = d["special"]
-	if special_state() != "run" or not has_all(s["need"]):
+func send_special(i):
+	var s = d["specials"][i]
+	if special_state(s) != "run" or not has_all(s["need"]):
 		return false
 	for id in s["need"]:
 		take_item(id, s["need"][id])
-	d["special"] = new_special(now() + D.SPECIAL["rest"])
+	d["specials"][i] = new_special(now() + special_wait(D.SPECIAL["rest"]))
 	earn(s["coins"])
 	stat("special")
 	add_xp(s["xp"])
