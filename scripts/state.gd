@@ -84,7 +84,7 @@ func new_game():
 	d = {
 		"v": 1, "coins": 100, "xp": 0, "level": 1, "vol": 0.8, "ui": 1.0,
 		"items": {"wheat": 4}, "cap": {"silo": 50, "barn": 50},
-		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0,
+		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0, "land": 0, "special": new_special(0.0),
 	}
 	var start = [["house", 5, 1], ["barn", 8, 1], ["silo", 11, 1], ["board", 14, 5], ["stand", 14, 9]]
 	for s in start:
@@ -144,6 +144,18 @@ func tidy():
 	for o in d["objs"]:
 		if not o.has("id"):
 			o["id"] = new_id()
+	for o in d["objs"]:
+		var k = info(o)["k"]
+		if (k == "make" or k == "pen") and not o.has("up"):
+			o["lv"] = 1
+			o["up"] = {"par": 0, "out": 0, "spd": 0, "luck": 0}
+	for o in d["objs"]:
+		if o.has("up") and not o["up"].has("luck"):
+			o["up"]["luck"] = 0
+	if not d.has("special"):
+		d["special"] = new_special(0.0)
+	if not d.has("land"):
+		d["land"] = 0
 	for o in d["orders"]:
 		if not o.has("id"):
 			o["id"] = new_id()
@@ -260,7 +272,7 @@ func op_feed(id):
 
 func op_animal(id, n):
 	var o = obj_by(id)
-	if o == null or o["an"].size() != n or n >= info(o)["cap"] or not pay(info(o)["ac"] * n):
+	if o == null or o["an"].size() != n or n >= pen_cap(o) or not pay(info(o)["ac"] * n):
 		return false
 	o["an"].append(0.0)
 	return true
@@ -280,6 +292,49 @@ func op_slot(id, n):
 	if o == null or o["slots"] != n or not pay(slot_cost(o)):
 		return false
 	o["slots"] += 1
+	return true
+
+func op_level(id, lv):
+	var o = obj_by(id)
+	if o == null or o["lv"] != lv or lv >= max_lv(o) or not pay(level_cost(o)):
+		return false
+	o["lv"] += 1
+	return true
+
+func op_spend(id, k, n):
+	var o = obj_by(id)
+	if o == null or o["up"][k] != n or points(o) < 1 or n >= up_max(o, k) or (k == "luck" and not mastered(o)):
+		return false
+	o["up"][k] += 1
+	if o.has("q"):
+		replan(o)
+	touch()
+	return true
+
+func op_land(n):
+	if d["land"] != n or n >= D.LAND.size() or not pay(D.LAND[n]):
+		return false
+	d["land"] += 1
+	return true
+
+func op_more_orders(n):
+	if d["orders"].size() != n or n >= ORDER_SLOTS + D.MORE_ORDERS.size() or not pay(D.MORE_ORDERS[n - ORDER_SLOTS]):
+		return false
+	d["orders"].append(make_order(n))
+	return true
+
+func op_sp_start(id):
+	return d["special"]["id"] == id and start_special()
+
+func op_sp_send(id):
+	return d["special"]["id"] == id and send_special()
+
+func op_sp_new(id):
+	var s = d["special"]
+	if s["id"] != id or special_state() != "lost":
+		return false
+	d["special"] = new_special(s["end"] + D.SPECIAL["retry"])
+	touch()
 	return true
 
 func op_send(i, id):
@@ -349,6 +404,9 @@ func make_obj(t, x, y):
 	elif k == "make":
 		o["q"] = []
 		o["slots"] = 3
+	if k == "make" or k == "pen":
+		o["lv"] = 1
+		o["up"] = {"par": 0, "out": 0, "spd": 0, "luck": 0}
 	return o
 
 func info(o):
@@ -461,7 +519,7 @@ func cost_of(t, minus = 0):
 
 func can_place(o, x, y):
 	var z = info(o)["z"]
-	if x < 0 or y < 0 or x + z > D.GRID or y + z > D.GRID:
+	if x < -edge() or y < -edge() or x + z > D.GRID or y + z > D.GRID:
 		return false
 	for b in d["objs"]:
 		if is_same(b, o):
@@ -472,15 +530,94 @@ func can_place(o, x, y):
 	return true
 
 func free_spot(o, cx, cy):
-	var best = Vector2(-1, -1)
+	var best = Vector2(-999, -999)
 	var bd = 9999.0
-	for x in range(D.GRID):
-		for y in range(D.GRID):
+	for x in range(-edge(), D.GRID):
+		for y in range(-edge(), D.GRID):
 			var dist = Vector2(x - cx, y - cy).length()
 			if dist < bd and can_place(o, x, y):
 				bd = dist
 				best = Vector2(x, y)
 	return best
+
+func edge():
+	return d["land"] * 2
+
+# ---------- building upgrades ----------
+
+func up_max(o, k):
+	if k == "par" and info(o)["k"] == "pen":
+		return 3
+	return D.UPS[k]
+
+func max_lv(o):
+	return 1 + up_max(o, "par") + up_max(o, "out") + up_max(o, "spd") + up_max(o, "luck")
+
+func points(o):
+	return o["lv"] - 1 - o["up"]["par"] - o["up"]["out"] - o["up"]["spd"] - o["up"]["luck"]
+
+# True when the three normal upgrades are full.
+func mastered(o):
+	for k in ["par", "out", "spd"]:
+		if o["up"][k] < up_max(o, k):
+			return false
+	return true
+
+# Decided by the finish time, so both players always get the same result.
+func lucky(o, end, n):
+	var v = sin(fmod(end, 100000.0) * 12.9898 + n * 78.233) * 43758.5453
+	return v - floor(v) < 0.05 * o["up"]["luck"]
+
+func cheer(id):
+	if not quiet:
+		sfx("coin", 1.2)
+		ui.toast("Lucky! Double " + D.ITEMS[id]["n"].to_lower())
+
+func level_cost(o):
+	return (50 + info(o)["c"]) * o["lv"]
+
+func speed(o):
+	return 1.0 + 0.1 * o["up"]["spd"]
+
+func time_of(o, id):
+	return D.RECIPES[id]["t"] / speed(o)
+
+func out_of(o, id):
+	return D.RECIPES[id]["o"] + o["up"]["out"]
+
+func pen_cap(o):
+	return info(o)["cap"] + o["up"]["par"]
+
+func pen_time(o):
+	return info(o)["t"] / speed(o)
+
+func item_time(e):
+	return e.get("dur", float(D.RECIPES[e["r"]]["t"]))
+
+# When the next item can start: now if a place is free, else when one frees up.
+func next_start(busy, lanes):
+	var ends = []
+	for t in busy:
+		if t > now():
+			ends.append(t)
+	if ends.size() < lanes:
+		return now()
+	ends.sort()
+	return ends[ends.size() - lanes]
+
+# Starts waiting items again with the new speed and number of places.
+func replan(o):
+	var busy = []
+	var waiting = []
+	for e in o["q"]:
+		if e["end"] - item_time(e) > now() + 0.05:
+			waiting.append(e)
+		else:
+			busy.append(e["end"])
+	for e in waiting:
+		e["dur"] = time_of(o, e["r"])
+		e["end"] = next_start(busy, 1 + o["up"]["par"]) + e["dur"]
+		busy.append(e["end"])
 
 # ---------- fields ----------
 
@@ -519,13 +656,21 @@ func pen_hungry(o):
 
 func pen_collect(o):
 	var id = info(o)["give"]
+	var each = 1 + o["up"]["out"]
 	var n = 0
 	for i in range(o["an"].size()):
 		var e = o["an"][i]
-		if e > 0.0 and now() >= e and room(id) > 0:
+		if e <= 0.0 or now() < e:
+			continue
+		var got = each
+		if lucky(o, e, i):
+			got = each * 2
+		if room(id) >= got:
 			o["an"][i] = 0.0
-			add_item(id, 1)
-			n += 1
+			add_item(id, got)
+			n += got
+			if got > each:
+				cheer(id)
 	if n > 0:
 		stat(id, n)
 		add_xp(n * D.ITEMS[id]["xp"])
@@ -537,7 +682,7 @@ func pen_feed(o):
 	for k in range(o["an"].size()):
 		if o["an"][k] == 0.0 and have(i["feed"]) > 0:
 			take_item(i["feed"], 1)
-			o["an"][k] = now() + i["t"]
+			o["an"][k] = now() + pen_time(o)
 			n += 1
 	return n
 
@@ -549,10 +694,11 @@ func make(o, id):
 		return false
 	for k in r["in"]:
 		take_item(k, r["in"][k])
-	var begin = now()
-	if o["q"].size() > 0:
-		begin = max(begin, o["q"][-1]["end"])
-	o["q"].append({"r": id, "end": begin + r["t"]})
+	var busy = []
+	for e in o["q"]:
+		busy.append(e["end"])
+	var dur = time_of(o, id)
+	o["q"].append({"r": id, "end": next_start(busy, 1 + o["up"]["par"]) + dur, "dur": dur})
 	touch()
 	return true
 
@@ -565,18 +711,31 @@ func made(o):
 
 func collect_made(o):
 	var got = []
-	while o["q"].size() > 0 and now() >= o["q"][0]["end"]:
-		var id = o["q"][0]["r"]
-		var n = D.RECIPES[id]["o"]
-		if room(id) < n:
-			break
-		o["q"].remove_at(0)
+	var i = 0
+	while i < o["q"].size():
+		var id = o["q"][i]["r"]
+		var n = out_of(o, id)
+		var twice = lucky(o, o["q"][i]["end"], 0)
+		if twice:
+			n = n * 2
+		if now() < o["q"][i]["end"] or room(id) < n:
+			i += 1
+			continue
+		o["q"].remove_at(i)
 		add_item(id, n)
 		stat(id)
 		stat("make")
 		add_xp(D.ITEMS[id]["xp"])
 		got.append(id)
+		if twice:
+			cheer(id)
 	return got
+
+func first_made(o):
+	for e in o["q"]:
+		if now() >= e["end"]:
+			return e["r"]
+	return ""
 
 func slot_cost(o):
 	return 60 * (o["slots"] - 2) * (o["slots"] - 2)
@@ -655,7 +814,95 @@ func orders_ready():
 	for o in d["orders"]:
 		if o["at"] <= now() and has_all(o["need"]):
 			n += 1
+	if special_state() == "run" and has_all(d["special"]["need"]):
+		n += 1
 	return n
+
+# ---------- special timed order ----------
+
+func new_special(at):
+	var secs = 60 * randi_range(int(D.SPECIAL["min"] / 60), int(D.SPECIAL["max"] / 60))
+	return {"id": new_id(), "at": at, "secs": secs, "who": randi_range(0, 11)}
+
+# locked, wait, offer, run or lost
+func special_state():
+	var s = d["special"]
+	if not unlocked(D.SPECIAL["l"]):
+		return "locked"
+	if s.has("need"):
+		if now() >= s["end"]:
+			return "lost"
+		return "run"
+	if now() < s["at"]:
+		return "wait"
+	return "offer"
+
+# Seconds needed to get one of an item from nothing.
+func effort(id):
+	if D.CROPS.has(id):
+		return float(D.CROPS[id]["t"])
+	if D.RECIPES.has(id):
+		var most = 0.0
+		for k in D.RECIPES[id]["in"]:
+			most = max(most, effort(k))
+		return most + D.RECIPES[id]["t"]
+	for t in D.THINGS:
+		if D.THINGS[t].get("give", "") == id:
+			return effort(D.THINGS[t]["feed"]) + D.THINGS[t]["t"]
+	return 99999.0
+
+# A busy but reachable amount for the time limit.
+func special_amount(id, secs):
+	var work = secs * 0.6
+	if D.CROPS.has(id):
+		var rounds = max(1, int(work / D.CROPS[id]["t"]))
+		return clampi(int(rounds * count("field") * 0.6), 4, 24)
+	if D.RECIPES.has(id):
+		return clampi(1 + int((work - effort(id)) / D.RECIPES[id]["t"]), 1, 6)
+	var animals = 0
+	var time = 1.0
+	for o in d["objs"]:
+		if info(o).get("give", "") == id:
+			animals += o["an"].size()
+			time = float(info(o)["t"])
+	return clampi(int(animals * max(1, int((work - effort(id)) / time)) * 0.7), 1, 12)
+
+func start_special():
+	if special_state() != "offer":
+		return false
+	var s = d["special"]
+	var pool = []
+	for id in orderable():
+		if effort(id) < s["secs"] * 0.6:
+			pool.append(id)
+	pool.shuffle()
+	var kinds = min(pool.size(), 2 + int(d["level"] >= 6))
+	var need = {}
+	var value = 0
+	var xp = 0
+	for i in range(kinds):
+		var n = special_amount(pool[i], s["secs"])
+		need[pool[i]] = n
+		value += n * D.ITEMS[pool[i]]["p"]
+		xp += n * D.ITEMS[pool[i]]["xp"]
+	s["need"] = need
+	s["coins"] = int(value * D.SPECIAL["coins"]) + 50 * d["level"]
+	s["xp"] = int(xp * D.SPECIAL["xp"]) + 5 * d["level"]
+	s["end"] = now() + s["secs"]
+	touch()
+	return true
+
+func send_special():
+	var s = d["special"]
+	if special_state() != "run" or not has_all(s["need"]):
+		return false
+	for id in s["need"]:
+		take_item(id, s["need"][id])
+	d["special"] = new_special(now() + D.SPECIAL["rest"])
+	earn(s["coins"])
+	stat("special")
+	add_xp(s["xp"])
+	return true
 
 # ---------- farm stand ----------
 

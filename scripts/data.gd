@@ -3,6 +3,19 @@ extends RefCounted
 
 const GRID = 16
 
+# Land grows by 2 tiles on the two far sides with each purchase.
+const LAND = [200, 800, 1800, 3200, 5000]
+
+# Building upgrades: how many times each one can be bought with points.
+# "luck" opens once the others are full: +5% chance each to double what is made.
+const UPS = {"par": 4, "out": 4, "spd": 10, "luck": 10}
+
+# Cost of the 7th to 12th order.
+const MORE_ORDERS = [150, 600, 1350, 2400, 3750, 5400]
+
+# Special orders: unlock level, time limit in seconds, pay compared to normal prices, rest time.
+const SPECIAL = {"l": 3, "min": 300, "max": 900, "coins": 5.0, "xp": 3.0, "rest": 600, "retry": 300}
+
 # name, storage, price, xp
 const ITEMS = {
 	"wheat": {"n": "Wheat", "s": "silo", "p": 3, "xp": 1},

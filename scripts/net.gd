@@ -497,6 +497,6 @@ func whole(v, key):
 	elif typeof(v) == TYPE_ARRAY:
 		for i in range(v.size()):
 			v[i] = whole(v[i], key)
-	elif typeof(v) == TYPE_FLOAT and key != "end" and key != "at" and key != "an":
+	elif typeof(v) == TYPE_FLOAT and key != "end" and key != "at" and key != "an" and key != "dur":
 		return int(v)
 	return v

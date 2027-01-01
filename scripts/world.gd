@@ -22,13 +22,15 @@ var placing = null
 var grab = Vector2.ZERO
 var truck_at = -99.0
 var forest = []
+var all_trees = []
+var cleared = 0
 var pops = {}
 
 func _ready():
 	S.world = self
 	cam = iso(10.0, 6.5)
-	for x in range(-13, 31):
-		for y in range(-13, 31):
+	for x in range(-20, 31):
+		for y in range(-20, 31):
 			var r = noise(x, y)
 			var inside = x >= -1 and y >= -1 and x <= 16 and y <= 16
 			var road = x >= 15 and x <= 19
@@ -44,8 +46,9 @@ func _ready():
 			elif r < 0.21:
 				kind = "rock"
 			var p = Vector2(x + noise(y, x) * 0.6, y + noise(x + 7, y) * 0.6)
-			forest.append({"k": kind, "p": iso(p.x, p.y), "d": p.x + p.y, "s": 0.95 + noise(x, y + 9) * 0.35, "back": x < 0 or y < 0})
+			forest.append({"k": kind, "p": iso(p.x, p.y), "x": p.x, "y": p.y, "d": p.x + p.y, "s": 0.95 + noise(x, y + 9) * 0.35, "back": x < 0 or y < 0})
 	forest.sort_custom(by_depth)
+	all_trees = forest
 
 func by_depth(a, b):
 	return a["d"] < b["d"]
@@ -88,7 +91,16 @@ func _process(delta):
 	queue_redraw()
 
 func clamp_cam():
-	cam = Vector2(clampf(cam.x, -950.0, 1000.0), clampf(cam.y, 60.0, 1000.0))
+	var more = S.edge() * 64.0
+	cam = Vector2(clampf(cam.x, -950.0 - more, 1000.0 + more), clampf(cam.y, 60.0 - more, 1000.0))
+
+# Removes the trees that stand on land the player has bought.
+func clear_trees():
+	cleared = S.edge()
+	forest = []
+	for f in all_trees:
+		if f["x"] < -cleared - 0.9 or f["y"] < -cleared - 0.9 or f["x"] > 16.5 or f["y"] > 16.5:
+			forest.append(f)
 
 func focus(o, dy = 0.0):
 	cam_to = center_of(o) + Vector2(0, dy)
@@ -179,8 +191,8 @@ func drag(p, delta):
 		var o = placing["o"]
 		var g = un_iso(to_world(p)) - grab
 		var z = S.info(o)["z"]
-		o["x"] = clampi(int(round(g.x)), 0, D.GRID - z)
-		o["y"] = clampi(int(round(g.y)), 0, D.GRID - z)
+		o["x"] = clampi(int(round(g.x)), -S.edge(), D.GRID - z)
+		o["y"] = clampi(int(round(g.y)), -S.edge(), D.GRID - z)
 
 func release(_p):
 	if mode == "maybe":
@@ -204,7 +216,7 @@ func pop(o):
 	pops[key_of(o)] = clock
 
 func key_of(o):
-	return o["x"] * 100 + o["y"]
+	return o["x"] * 1000 + o["y"]
 
 func reap(o):
 	var c = o["crop"]
@@ -291,9 +303,9 @@ func tap(o):
 			S.sfx("pop")
 			pop(o)
 			for id in got:
-				S.ui.fly("i_" + id, at, "store", D.RECIPES[id]["o"])
+				S.ui.fly("i_" + id, at, "store", S.out_of(o, id))
 		elif S.made(o) > 0:
-			full(o["q"][0]["r"])
+			full(S.first_made(o))
 		else:
 			S.ui.open("make", o)
 	elif i["k"] == "barn" or i["k"] == "silo":
@@ -323,7 +335,7 @@ func begin_new(t, near = null):
 		g = near
 	var z = S.info(o)["z"] / 2.0
 	var at = S.free_spot(o, g.x - z, g.y - z)
-	if at.x < 0:
+	if at.x < -900.0:
 		S.ui.toast("No free space on the farm")
 		return false
 	o["x"] = int(at.x)
@@ -408,11 +420,14 @@ func seen(p, pad):
 	return s.x > -pad and s.y > -pad and s.x < v.x + pad and s.y < v.y + pad * 1.6
 
 func _draw():
+	if cleared != S.edge():
+		clear_trees()
 	to_cam()
-	quad(-0.6, -0.6, 16.6, 16.6, Color("#84c04c"))
-	quad(-0.4, -0.4, 16.4, 16.4, Color("#a5dc68"))
-	for i in range(8):
-		quad(i * 2.0, 0, i * 2.0 + 1.0, 16, Color("#9bd55d"))
+	var far = -S.edge()
+	quad(far - 0.6, far - 0.6, 16.6, 16.6, Color("#84c04c"))
+	quad(far - 0.4, far - 0.4, 16.4, 16.4, Color("#a5dc68"))
+	for i in range(8 + S.edge() / 2):
+		quad(far + i * 2.0, far, far + i * 2.0 + 1.0, 16, Color("#9bd55d"))
 	quad(-30, 17.4, 40, 20.6, Color("#dcc68c"))
 	quad(-30, 17.7, 40, 20.3, Color("#4fb0d8"))
 	quad(-30, 18.0, 40, 19.2, Color("#66c3e6"))
@@ -458,9 +473,10 @@ func draw_forest(back):
 
 func draw_grid():
 	to_cam()
-	for i in range(D.GRID + 1):
-		draw_line(iso(i, 0), iso(i, D.GRID), Color(1, 1, 1, 0.35), 1.5)
-		draw_line(iso(0, i), iso(D.GRID, i), Color(1, 1, 1, 0.35), 1.5)
+	var far = -S.edge()
+	for i in range(far, D.GRID + 1):
+		draw_line(iso(i, far), iso(i, D.GRID), Color(1, 1, 1, 0.35), 1.5)
+		draw_line(iso(far, i), iso(D.GRID, i), Color(1, 1, 1, 0.35), 1.5)
 	var o = placing["o"]
 	var z = S.info(o)["z"]
 	var col = Color(0.95, 0.25, 0.2, 0.65)
@@ -567,7 +583,7 @@ func draw_bubble(o):
 		elif S.pen_hungry(o) > 0:
 			icon = "i_" + i["feed"]
 	elif i["k"] == "make" and S.made(o) > 0:
-		icon = "i_" + o["q"][0]["r"]
+		icon = "i_" + S.first_made(o)
 		mark = true
 	elif i["k"] == "board" and S.orders_ready() > 0:
 		icon = "u_check"
