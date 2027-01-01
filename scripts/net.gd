@@ -3,6 +3,7 @@ extends Node
 
 const C = preload("res://scripts/net_config.gd")
 const J = preload("res://scripts/net_js.gd")
+const D = preload("res://scripts/data.gd")
 const META = "user://net.save"
 const HOME = "HOMEFARM"
 const LOGIN = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key="
@@ -22,6 +23,7 @@ var watch_at = 0.0
 var retry_at = 0.0
 var people = {}
 var friends = []
+var outdated = false
 var chat_at = 0.0
 var unread = 0
 var sent_at = 0.0
@@ -157,6 +159,8 @@ func leave():
 	S.open_farm()
 
 func _process(delta):
+	if outdated:
+		return
 	wait -= delta
 	idle += delta
 	if returned:
@@ -486,6 +490,11 @@ func enter(n):
 func read_farm(v):
 	var farm = JSON.parse_string(v.get("data", ""))
 	if typeof(farm) != TYPE_DICTIONARY or not farm.has("objs"):
+		return null
+	if int(farm.get("ver", 0)) > D.VERSION:
+		outdated = true
+		online = false
+		S.ui.toast("Please update the game to keep playing together")
 		return null
 	return whole(farm, "")
 

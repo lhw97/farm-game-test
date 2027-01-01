@@ -3,6 +3,12 @@ extends RefCounted
 
 const GRID = 16
 
+# Raised when an update adds things that older versions of the game cannot show.
+const VERSION = 2
+
+# New fields per level, and the faster rate after this level.
+const FIELDS = {"start": 6, "each": 3, "boost_level": 15, "boost": 5}
+
 # Land grows by 2 tiles on the two far sides with each purchase.
 const LAND = [200, 800, 1800, 3200, 5000]
 
@@ -12,6 +18,12 @@ const UPS = {"par": 4, "out": 4, "spd": 10, "luck": 10}
 
 # Cost of the 7th to 12th order.
 const MORE_ORDERS = [150, 600, 1350, 2400, 3750, 5400]
+
+# A fruit tree gives fruit this many times before it must be planted again.
+const PICKS = 3
+
+# Each flower bed this close to a hive makes honey 10% faster, up to 5 beds.
+const BEE_RANGE = 3
 
 # Special orders: unlock level, time limit in seconds, pay compared to normal prices, rest time.
 const SPECIAL = {"l": 3, "min": 300, "max": 900, "coins": 5.0, "xp": 3.0, "rest": 600, "retry": 300}
@@ -29,6 +41,12 @@ const ITEMS = {
 	"potato": {"n": "Potato", "s": "silo", "p": 15, "xp": 3},
 	"pumpkin": {"n": "Pumpkin", "s": "silo", "p": 20, "xp": 4},
 	"strawberry": {"n": "Strawberry", "s": "silo", "p": 26, "xp": 5},
+	"blueberry": {"n": "Blueberry", "s": "silo", "p": 30, "xp": 5},
+	"raspberry": {"n": "Raspberry", "s": "silo", "p": 36, "xp": 6},
+	"grape": {"n": "Grape", "s": "silo", "p": 44, "xp": 7},
+	"apple": {"n": "Apple", "s": "silo", "p": 32, "xp": 4},
+	"orange": {"n": "Orange", "s": "silo", "p": 42, "xp": 5},
+	"cherry": {"n": "Cherry", "s": "silo", "p": 54, "xp": 6},
 	"feed_chicken": {"n": "Chicken feed", "s": "barn", "p": 5, "xp": 1},
 	"feed_cow": {"n": "Cow feed", "s": "barn", "p": 8, "xp": 1},
 	"feed_sheep": {"n": "Sheep feed", "s": "barn", "p": 13, "xp": 2},
@@ -48,6 +66,19 @@ const ITEMS = {
 	"cake": {"n": "Berry cake", "s": "barn", "p": 230, "xp": 26},
 	"scarf": {"n": "Scarf", "s": "barn", "p": 130, "xp": 16},
 	"hat": {"n": "Woolly hat", "s": "barn", "p": 190, "xp": 22},
+	"honey": {"n": "Honey", "s": "barn", "p": 60, "xp": 7},
+	"flour": {"n": "Flour", "s": "barn", "p": 16, "xp": 2},
+	"muffin_blue": {"n": "Blueberry muffin", "s": "barn", "p": 165, "xp": 19},
+	"yogurt": {"n": "Raspberry yogurt", "s": "barn", "p": 205, "xp": 23},
+	"juice_grape": {"n": "Grape juice", "s": "barn", "p": 200, "xp": 22},
+	"juice_orange": {"n": "Orange juice", "s": "barn", "p": 195, "xp": 22},
+	"pancake": {"n": "Honey pancakes", "s": "barn", "p": 225, "xp": 25},
+	"sweater": {"n": "Sweater", "s": "barn", "p": 290, "xp": 32},
+	"blanket": {"n": "Blanket", "s": "barn", "p": 370, "xp": 40},
+	"jam_blue": {"n": "Blueberry jam", "s": "barn", "p": 210, "xp": 24},
+	"jam_rasp": {"n": "Raspberry jam", "s": "barn", "p": 235, "xp": 26},
+	"jam_apple": {"n": "Apple jam", "s": "barn", "p": 225, "xp": 25},
+	"jam_cherry": {"n": "Cherry jam", "s": "barn", "p": 360, "xp": 38},
 }
 
 const CROPS = {
@@ -58,6 +89,9 @@ const CROPS = {
 	"potato": {"l": 6, "t": 180, "c": 5},
 	"pumpkin": {"l": 7, "t": 300, "c": 7},
 	"strawberry": {"l": 8, "t": 480, "c": 9},
+	"blueberry": {"l": 10, "t": 360, "c": 10},
+	"raspberry": {"l": 11, "t": 540, "c": 12},
+	"grape": {"l": 12, "t": 720, "c": 14},
 }
 
 # "b" is the building that makes it, "o" the amount produced
@@ -78,11 +112,23 @@ const RECIPES = {
 	"cake": {"b": "kitchen", "l": 8, "t": 240, "o": 1, "in": {"strawberry": 3, "cream": 1, "sugar": 1}},
 	"scarf": {"b": "weaver", "l": 8, "t": 240, "o": 1, "in": {"wool": 2}},
 	"hat": {"b": "weaver", "l": 9, "t": 360, "o": 1, "in": {"wool": 3}},
+	"flour": {"b": "mill", "l": 10, "t": 40, "o": 1, "in": {"wheat": 3}},
+	"muffin_blue": {"b": "bakery", "l": 10, "t": 150, "o": 1, "in": {"blueberry": 2, "flour": 1, "egg": 1}},
+	"yogurt": {"b": "dairy", "l": 11, "t": 200, "o": 1, "in": {"milk": 2, "raspberry": 2}},
+	"juice_grape": {"b": "press", "l": 12, "t": 150, "o": 1, "in": {"grape": 3}},
+	"juice_orange": {"b": "press", "l": 13, "t": 150, "o": 1, "in": {"orange": 3}},
+	"pancake": {"b": "kitchen", "l": 12, "t": 210, "o": 1, "in": {"flour": 2, "egg": 2, "honey": 1}},
+	"sweater": {"b": "weaver", "l": 10, "t": 420, "o": 1, "in": {"wool": 4}},
+	"blanket": {"b": "weaver", "l": 13, "t": 540, "o": 1, "in": {"wool": 5}},
+	"jam_blue": {"b": "jam", "l": 10, "t": 240, "o": 1, "in": {"blueberry": 3, "sugar": 1}},
+	"jam_rasp": {"b": "jam", "l": 11, "t": 270, "o": 1, "in": {"raspberry": 3, "sugar": 1}},
+	"jam_apple": {"b": "jam", "l": 12, "t": 240, "o": 1, "in": {"apple": 3, "sugar": 1}},
+	"jam_cherry": {"b": "jam", "l": 14, "t": 300, "o": 1, "in": {"cherry": 3, "honey": 1}},
 }
 
 # k: kind, z: footprint in tiles, l: unlock level, c: cost, m: max owned, cat: shop tab
 const THINGS = {
-	"field": {"n": "Field", "k": "field", "z": 1, "l": 1, "c": 15, "m": 40, "cat": "farm"},
+	"field": {"n": "Field", "k": "field", "z": 1, "l": 1, "c": 15, "m": 150, "cat": "farm"},
 	"coop": {"n": "Chicken coop", "k": "pen", "z": 2, "l": 2, "c": 50, "m": 2, "cat": "farm", "a": "chicken", "feed": "feed_chicken", "give": "egg", "t": 60, "cap": 5, "ac": 20},
 	"pasture": {"n": "Cow pasture", "k": "pen", "z": 3, "l": 4, "c": 180, "m": 2, "cat": "farm", "a": "cow", "feed": "feed_cow", "give": "milk", "t": 180, "cap": 4, "ac": 60},
 	"sheepfold": {"n": "Sheep fold", "k": "pen", "z": 3, "l": 6, "c": 400, "m": 2, "cat": "farm", "a": "sheep", "feed": "feed_sheep", "give": "wool", "t": 360, "cap": 4, "ac": 120},
@@ -92,11 +138,16 @@ const THINGS = {
 	"press": {"n": "Sugar press", "k": "make", "z": 2, "l": 5, "c": 350, "m": 1, "cat": "build"},
 	"kitchen": {"n": "Kitchen", "k": "make", "z": 2, "l": 7, "c": 700, "m": 1, "cat": "build"},
 	"weaver": {"n": "Weaver", "k": "make", "z": 2, "l": 8, "c": 1000, "m": 1, "cat": "build"},
+	"jam": {"n": "Jam maker", "k": "make", "z": 2, "l": 10, "c": 1800, "m": 1, "cat": "build"},
+	"tree_apple": {"n": "Apple tree", "k": "tree", "z": 1, "l": 10, "c": 120, "m": 8, "cat": "orchard", "give": "apple", "t": 480, "y": 3},
+	"tree_orange": {"n": "Orange tree", "k": "tree", "z": 1, "l": 12, "c": 180, "m": 8, "cat": "orchard", "give": "orange", "t": 720, "y": 3},
+	"tree_cherry": {"n": "Cherry tree", "k": "tree", "z": 1, "l": 14, "c": 260, "m": 8, "cat": "orchard", "give": "cherry", "t": 960, "y": 3},
+	"hive": {"n": "Beehive", "k": "hive", "z": 1, "l": 11, "c": 500, "m": 6, "cat": "orchard", "give": "honey", "t": 600, "y": 1},
 	"flowers": {"n": "Flower bed", "k": "deco", "z": 1, "l": 1, "c": 20, "m": 30, "cat": "deco"},
 	"hay": {"n": "Hay bale", "k": "deco", "z": 1, "l": 2, "c": 30, "m": 30, "cat": "deco"},
 	"bush": {"n": "Bush", "k": "deco", "z": 1, "l": 2, "c": 25, "m": 30, "cat": "deco"},
 	"lantern": {"n": "Lantern", "k": "deco", "z": 1, "l": 3, "c": 60, "m": 30, "cat": "deco"},
-	"appletree": {"n": "Apple tree", "k": "deco", "z": 1, "l": 4, "c": 90, "m": 30, "cat": "deco"},
+	"appletree": {"n": "Blossom tree", "k": "deco", "z": 1, "l": 4, "c": 90, "m": 30, "cat": "deco"},
 	"pond": {"n": "Pond", "k": "deco", "z": 2, "l": 5, "c": 250, "m": 5, "cat": "deco"},
 	"house": {"n": "Farmhouse", "k": "deco", "z": 2, "l": 1, "c": 0, "m": 1, "cat": ""},
 	"barn": {"n": "Barn", "k": "barn", "z": 2, "l": 1, "c": 0, "m": 1, "cat": ""},
@@ -131,4 +182,13 @@ const GOALS = [
 	["Build the Weaver", "weaver", 1, 300],
 	["Fill 50 orders", "order", 50, 500],
 	["Reach level 12", "level", 12, 1000],
+	["Build the Jam maker", "jam", 1, 600],
+	["Make 3 jars of blueberry jam", "jam_blue", 3, 600],
+	["Plant 2 apple trees", "tree_apple", 2, 500],
+	["Collect 5 honey", "honey", 5, 700],
+	["Make 3 honey pancakes", "pancake", 3, 800],
+	["Fill 100 orders", "order", 100, 1500],
+	["Reach level 15", "level", 15, 2500],
+	["Make 5 jars of cherry jam", "jam_cherry", 5, 2000],
+	["Reach level 20", "level", 20, 5000],
 ]

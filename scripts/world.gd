@@ -7,7 +7,7 @@ const TH = 32.0
 const PLANTS = [Vector2(0.27, 0.27), Vector2(0.73, 0.27), Vector2(0.27, 0.73), Vector2(0.5, 0.5), Vector2(0.73, 0.73)]
 
 # Visible height of each plant drawing, used for tapping.
-const TALL = {"wheat": 80.0, "corn": 80.0, "carrot": 62.0, "cane": 78.0, "potato": 50.0, "pumpkin": 50.0, "strawberry": 52.0}
+const TALL = {"wheat": 80.0, "corn": 80.0, "carrot": 62.0, "cane": 78.0, "potato": 50.0, "pumpkin": 50.0, "strawberry": 52.0, "blueberry": 46.0, "raspberry": 46.0, "grape": 72.0}
 
 var sow_dir = Vector2(1, 0)
 var cam = Vector2(0, 520)
@@ -138,9 +138,10 @@ func object_at(p):
 	var w = to_world(p)
 	var g = un_iso(w)
 	var best = null
-	var depth = -99.0
+	var depth = -9999.0
 	for o in S.d["objs"]:
 		var i = S.info(o)
+		var behind = 0.0
 		var z = i["z"]
 		var hit = g.x >= o["x"] and g.y >= o["y"] and g.x < o["x"] + z and g.y < o["y"] + z
 		if not hit and i["k"] == "field":
@@ -151,11 +152,26 @@ func object_at(p):
 			if z == 1:
 				tall = 60.0
 			hit = abs(w.x - c.x) < z * 36.0 and w.y < c.y and w.y > c.y - tall
-		var dd = o["x"] + o["y"] + z
+			if i["k"] == "tree" and o["left"] > 0:
+				# The crown is wide, but taps beside the trunk reach what stands behind.
+				var high = c.y - w.y
+				hit = (abs(w.x - c.x) < 48.0 and high > 35.0 and high < 138.0) or (abs(w.x - c.x) < 12.0 and high > 0.0 and high <= 35.0)
+				if not S.fruit_ready(o):
+					# A crown with nothing to pick lets taps through to what is behind it.
+					behind = 1000.0
+		var dd = o["x"] + o["y"] + z - behind
 		if hit and dd > depth:
 			depth = dd
 			best = o
 	return best
+
+# Ripe plants and fruit trees can be picked by touching or swiping.
+func can_pick(o, w):
+	if o == null:
+		return false
+	if S.info(o)["k"] == "tree":
+		return S.fruit_ready(o)
+	return o["t"] == "field" and S.ripe(o) and on_plant(o, w)
 
 func press(p):
 	start = p
@@ -170,7 +186,7 @@ func press(p):
 			grab = un_iso(to_world(p)) - Vector2(held["x"], held["y"])
 		return
 	mode = "maybe"
-	if held != null and held["t"] == "field" and S.ripe(held) and on_plant(held, to_world(p)):
+	if can_pick(held, to_world(p)):
 		mode = "harvest"
 		reap(held)
 
@@ -185,7 +201,7 @@ func drag(p, delta):
 		for i in range(steps):
 			var q = a.lerp(p, (i + 1.0) / steps)
 			var o = object_at(q)
-			if mode == "harvest" and o != null and o["t"] == "field" and S.ripe(o) and on_plant(o, to_world(q)):
+			if mode == "harvest" and can_pick(o, to_world(q)):
 				reap(o)
 	elif mode == "place":
 		var o = placing["o"]
@@ -219,6 +235,9 @@ func key_of(o):
 	return o["x"] * 1000 + o["y"]
 
 func reap(o):
+	if S.info(o)["k"] == "tree":
+		pick_fruit(o)
+		return
 	var c = o["crop"]
 	if S.run("harvest", [o["id"]]):
 		pop(o)
@@ -226,6 +245,19 @@ func reap(o):
 		S.ui.fly("i_" + c, to_screen(center_of(o)), "store", 2)
 	else:
 		full(c)
+		mode = "pan"
+
+func pick_fruit(o):
+	var id = S.info(o)["give"]
+	var n = S.run("fruit", [o["id"]])
+	if n > 0:
+		pop(o)
+		S.sfx("reap", randf_range(0.8, 1.0))
+		S.ui.fly("i_" + id, to_screen(center_of(o)) + Vector2(0, -80.0 * zoom), "store", n)
+		if o["left"] <= 0:
+			S.ui.toast("This tree is done. Tap the stump to plant again.")
+	else:
+		full(id)
 		mode = "pan"
 
 func full(id):
@@ -308,6 +340,21 @@ func tap(o):
 			full(S.first_made(o))
 		else:
 			S.ui.open("make", o)
+	elif i["k"] == "tree":
+		if o["left"] > 0:
+			S.ui.show_tip(o)
+		else:
+			S.ui.open("tree", o)
+	elif i["k"] == "hive":
+		var honey = S.run("honey", [o["id"]])
+		if honey > 0:
+			S.sfx("pop")
+			pop(o)
+			S.ui.fly("i_honey", at, "store", honey)
+		elif S.now() >= o["end"]:
+			full("honey")
+		else:
+			S.ui.show_tip(o)
 	elif i["k"] == "barn" or i["k"] == "silo":
 		S.ui.store_tab = i["k"]
 		S.ui.open("store")
@@ -508,6 +555,16 @@ func draw_obj(o):
 		sprite(o["t"], base, 1, 1, 0.0, col)
 		draw_animals(o, i, base)
 		sprite(o["t"] + "_front", base, 1, 1, 0.0, col)
+	elif i["k"] == "tree":
+		draw_tree(o, i, base, k, col)
+	elif i["k"] == "hive":
+		sprite("hive", base, k, k, 0.0, col)
+		to_cam()
+		for n in range(3):
+			var a = clock * (1.3 + n * 0.3) + n * 2.1 + o["x"]
+			var bee = base + Vector2(cos(a) * 42.0, -58.0 + sin(a * 1.7) * 20.0)
+			draw_circle(bee, 4.2, Color("#5a3418"))
+			draw_circle(bee, 2.9, Color("#ffcf3a"))
 	elif o["t"] == "bush" or o["t"] == "appletree":
 		sprite(o["t"], base + Vector2(0, -22), k, k, sin(clock + o["x"]) * 0.012, col)
 	elif i["k"] == "make" and o["q"].size() > S.made(o):
@@ -519,6 +576,21 @@ func draw_obj(o):
 			draw_circle(base + Vector2(-34.0 + f * 22.0, -210.0 - f * 60.0), 6.0 + f * 12.0, Color(1, 1, 1, 0.55 * (1.0 - f)))
 	else:
 		sprite(o["t"], base, k, k, 0.0, col)
+
+func draw_tree(o, i, base, k, col):
+	var at = base + Vector2(0, -22)
+	if o["left"] <= 0:
+		sprite("stump", at, k, k, 0.0, col)
+		return
+	var sway = sin(clock + o["x"]) * 0.012
+	if S.fruit_ready(o):
+		sprite(o["t"], at, k, k, sway, col)
+		return
+	var s = 1.0
+	if o["left"] == D.PICKS:
+		# A new tree grows up before its first fruit.
+		s = 0.4 + 0.5 * clampf(1.0 - (o["end"] - S.now()) / i["t"], 0.0, 1.0)
+	sprite("tree_green", at, k * s, k * s, sway, col)
 
 func draw_crop(o, k):
 	var f = growth(o)
@@ -584,6 +656,10 @@ func draw_bubble(o):
 			icon = "i_" + i["feed"]
 	elif i["k"] == "make" and S.made(o) > 0:
 		icon = "i_" + S.first_made(o)
+		mark = true
+	elif i["k"] == "hive" and S.now() >= o["end"]:
+		icon = "i_honey"
+		up = 95.0
 		mark = true
 	elif i["k"] == "board" and S.orders_ready() > 0:
 		icon = "u_check"

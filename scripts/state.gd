@@ -188,6 +188,7 @@ func obj_by(id):
 
 func shared_copy():
 	var c = d.duplicate(true)
+	c["ver"] = D.VERSION
 	c.erase("vol")
 	c.erase("ui")
 	var p = world.placing
@@ -264,6 +265,42 @@ func op_plant(id, crop):
 func op_harvest(id):
 	var o = obj_by(id)
 	return o != null and ripe(o) and harvest(o)
+
+func op_fruit(id):
+	var o = obj_by(id)
+	if o == null or info(o)["k"] != "tree" or not fruit_ready(o) or room(info(o)["give"]) < info(o)["y"]:
+		return 0
+	gain(info(o)["give"], info(o)["y"])
+	o["left"] -= 1
+	o["end"] = now() + info(o)["t"]
+	return info(o)["y"]
+
+func op_replant(id):
+	var o = obj_by(id)
+	if o == null or info(o)["k"] != "tree" or o["left"] > 0 or not pay(replant_cost(o)):
+		return false
+	o["left"] = D.PICKS
+	o["end"] = now() + info(o)["t"]
+	return true
+
+func op_clear(id):
+	var o = obj_by(id)
+	if o == null or info(o)["k"] != "tree" or o["left"] > 0:
+		return false
+	for i in range(d["objs"].size()):
+		if is_same(d["objs"][i], o):
+			d["objs"].remove_at(i)
+			break
+	touch()
+	return true
+
+func op_honey(id):
+	var o = obj_by(id)
+	if o == null or info(o)["k"] != "hive" or now() < o["end"] or room("honey") < info(o)["y"]:
+		return 0
+	gain("honey", info(o)["y"])
+	o["end"] = now() + hive_time(o)
+	return info(o)["y"]
 
 func op_collect(id):
 	var o = obj_by(id)
@@ -429,6 +466,11 @@ func make_obj(t, x, y):
 	elif k == "make":
 		o["q"] = []
 		o["slots"] = 3
+	elif k == "tree":
+		o["left"] = D.PICKS
+		o["end"] = now() + D.THINGS[t]["t"]
+	elif k == "hive":
+		o["end"] = now() + D.THINGS[t]["t"]
 	if k == "make" or k == "pen":
 		o["lv"] = 1
 		o["up"] = {"par": 0, "out": 0, "spd": 0, "luck": 0}
@@ -530,7 +572,10 @@ func count(t):
 
 func max_of(t):
 	if t == "field":
-		return min(6 + 3 * (d["level"] - 1), D.THINGS[t]["m"])
+		var f = D.FIELDS
+		var slow = min(d["level"], f["boost_level"]) - 1
+		var fast = max(0, d["level"] - f["boost_level"])
+		return min(f["start"] + f["each"] * slow + f["boost"] * fast, D.THINGS[t]["m"])
 	return D.THINGS[t]["m"]
 
 func cost_of(t, minus = 0):
@@ -667,6 +712,29 @@ func harvest(o):
 	add_xp(D.ITEMS[c]["xp"])
 	return true
 
+# ---------- orchard ----------
+
+func gain(id, n):
+	add_item(id, n)
+	stat(id, n)
+	add_xp(n * D.ITEMS[id]["xp"])
+
+func fruit_ready(o):
+	return o["left"] > 0 and now() >= o["end"]
+
+func replant_cost(o):
+	return int(info(o)["c"] / 2)
+
+func flowers_near(o):
+	var n = 0
+	for f in d["objs"]:
+		if f["t"] == "flowers" and abs(f["x"] - o["x"]) <= D.BEE_RANGE and abs(f["y"] - o["y"]) <= D.BEE_RANGE:
+			n += 1
+	return min(n, 5)
+
+func hive_time(o):
+	return info(o)["t"] / (1.0 + 0.1 * flowers_near(o))
+
 # ---------- pens: each animal is 0 when hungry, else the time it finishes ----------
 
 func pen_ready(o):
@@ -773,11 +841,11 @@ func orderable():
 		if unlocked(D.CROPS[id]["l"]):
 			out.append(id)
 	for t in D.THINGS:
-		if D.THINGS[t]["k"] == "pen" and count(t) > 0:
+		if D.THINGS[t].has("give") and count(t) > 0:
 			out.append(D.THINGS[t]["give"])
 	for id in D.RECIPES:
 		var r = D.RECIPES[id]
-		if r["b"] == "mill" or not unlocked(r["l"]) or count(r["b"]) == 0:
+		if id.begins_with("feed_") or not unlocked(r["l"]) or count(r["b"]) == 0:
 			continue
 		var ok = true
 		for k in r["in"]:
@@ -890,6 +958,8 @@ func effort(id):
 		return most + D.RECIPES[id]["t"]
 	for t in D.THINGS:
 		if D.THINGS[t].get("give", "") == id:
+			if D.THINGS[t]["k"] != "pen":
+				return float(D.THINGS[t]["t"])
 			return effort(D.THINGS[t]["feed"]) + D.THINGS[t]["t"]
 	return 99999.0
 
@@ -905,7 +975,10 @@ func special_amount(id, secs):
 	var time = 1.0
 	for o in d["objs"]:
 		if info(o).get("give", "") == id:
-			animals += o["an"].size()
+			if info(o)["k"] == "pen":
+				animals += o["an"].size()
+			else:
+				animals += info(o)["y"]
 			time = float(info(o)["t"])
 	return clampi(int(animals * max(1, int((work - effort(id)) / time)) * 0.7), 1, 12)
 
