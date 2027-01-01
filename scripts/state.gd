@@ -173,6 +173,10 @@ func tidy():
 	for o in d["orders"]:
 		if not o.has("id"):
 			o["id"] = new_id()
+	# Orders 7 to 12 from before they were big.
+	for i in range(ORDER_SLOTS, d["orders"].size()):
+		if not d["orders"][i].has("big"):
+			make_big(d["orders"][i])
 	if not d.has("farmer"):
 		d["farmer"] = {"on": true, "crop": "", "spot": "", "at": 0.0}
 	if not d.has("clerk"):
@@ -1138,7 +1142,17 @@ func make_order(slot):
 		need[id] = n
 		value += n * p
 		xp += n * D.ITEMS[id]["xp"]
-	return {"need": need, "coins": int(value * randf_range(1.3, 1.6)) + 3, "xp": int(xp * 0.8) + 2, "at": 0.0, "who": randi_range(0, 11), "id": new_id()}
+	var o = {"need": need, "coins": int(value * randf_range(1.3, 1.6)) + 3, "xp": int(xp * 0.8) + 2, "at": 0.0, "who": randi_range(0, 11), "id": new_id()}
+	if slot >= ORDER_SLOTS:
+		make_big(o)
+	return o
+
+func make_big(o):
+	for id in o["need"]:
+		o["need"][id] *= D.BIG_ORDER
+	o["coins"] *= D.BIG_ORDER
+	o["xp"] *= D.BIG_ORDER
+	o["big"] = true
 
 func send_order(i):
 	var o = d["orders"][i]

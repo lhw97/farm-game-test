@@ -28,6 +28,9 @@ const MORE_STAND = [300, 900, 1800, 3000, 4500, 6500]
 # Farm stand prices: name, share of the full price, seconds to sell.
 const SALE = [["Quick", 0.8, 8.0], ["Fair", 1.0, 25.0], ["High", 1.4, 80.0]]
 
+# Orders 7 to 12 ask for this many times more and pay that much more too.
+const BIG_ORDER = 5
+
 # Cost of the 7th to 12th order.
 const MORE_ORDERS = [150, 600, 1350, 2400, 3750, 5400]
 

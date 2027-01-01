@@ -1260,7 +1260,7 @@ func draw_orders():
 		fw = 734.0
 		fh = 992.0
 	var r = frame("Orders", fw, fh)
-	var tabs = [["a", "Orders 1-6"], ["b", "Orders 7-12"], ["s", "Special"]]
+	var tabs = [["a", "Normal orders"], ["b", "Big orders " + str(D.BIG_ORDER) + "x"], ["s", "Special"]]
 	var tw = min(220.0, (r.size.x - 24.0) / 3.0)
 	for i in range(3):
 		var tr = Rect2(r.position + Vector2(i * (tw + 12.0), 0), Vector2(tw, 54))
@@ -1282,7 +1282,7 @@ func draw_orders():
 			if i == S.d["orders"].size():
 				var cost = D.MORE_ORDERS[i - 6]
 				icon("u_orders", c.get_center() + Vector2(0, -56), 78)
-				text("One more order", c.get_center() + Vector2(0, 8), 24, DARK, 1)
+				text("One more big order", c.get_center() + Vector2(0, 8), 24, DARK, 1)
 				button("more_orders", null, Rect2(c.position + Vector2(76, 172), Vector2(180, 56)), str(cost), GREEN, S.d["coins"] >= cost, "u_coin")
 			else:
 				icon("u_lock", c.get_center(), 54, Color(1, 1, 1, 0.5))
@@ -1301,9 +1301,9 @@ func draw_orders():
 			box(c, PAPER, 20, Color("#dcc592"), 3)
 		text(NAMES[o["who"]], c.position + Vector2(20, 28), 24)
 		icon("u_coin", c.position + Vector2(158, 28), 30)
-		text(str(o["coins"]), c.position + Vector2(178, 28), 24)
+		text_fit(str(o["coins"]), c.position + Vector2(178, 28), 24, 62.0)
 		icon("u_star", c.position + Vector2(258, 28), 30)
-		text(str(o["xp"]), c.position + Vector2(278, 28), 24)
+		text_fit(str(o["xp"]), c.position + Vector2(278, 28), 24, 46.0)
 		var k = o["need"].size()
 		var n = 0
 		for id in o["need"]:
