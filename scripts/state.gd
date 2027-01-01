@@ -934,12 +934,12 @@ func take_sale(slot):
 # ---------- storage ----------
 
 func cap_cost(s):
-	var k = int((d["cap"][s] - 50) / 25) + 1
+	var k = int((d["cap"][s] - 50) / 100) + 1
 	return 50 * k * k
 
 func upgrade_cap(s):
 	if pay(cap_cost(s)):
-		d["cap"][s] += 25
+		d["cap"][s] += 100
 		return true
 	return false
 

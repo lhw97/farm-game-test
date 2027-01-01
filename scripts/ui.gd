@@ -1043,7 +1043,7 @@ func draw_store():
 	bar(br, float(u) / cap, GOLD)
 	text(str(u) + " / " + str(cap), br.get_center(), 20, DARK, 1)
 	var cost = S.cap_cost(store_tab)
-	text("+25 space", r.position + Vector2(r.size.x - 178.0, 28), 22, DARK, 2)
+	text("+100 space", r.position + Vector2(r.size.x - 178.0, 28), 22, DARK, 2)
 	button("store_up", null, Rect2(r.position + Vector2(r.size.x - 164.0, 0), Vector2(164, 52)), str(cost), GREEN, S.d["coins"] >= cost, "u_coin")
 	draw_items(r.position + Vector2(0, 74.0 + row), r.size.x, store_tab, "store_sel", store_sel)
 	var b = Rect2(r.position + Vector2(0, r.size.y - low), Vector2(r.size.x, low))
