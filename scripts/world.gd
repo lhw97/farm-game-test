@@ -324,6 +324,7 @@ func tap(o):
 			pop(o)
 			S.ui.fly("i_" + i["give"], at, "store", n)
 		elif S.pen_ready(o) > 0:
+			S.ui.open("pen", o)
 			full(i["give"])
 		elif S.pen_hungry(o) > 0 and S.have(i["feed"]) > 0:
 			var fed = S.run("feed", [o["id"]])
@@ -332,6 +333,9 @@ func tap(o):
 			S.ui.toast("Fed " + str(fed))
 		else:
 			S.ui.open("pen", o)
+	elif i["k"] == "make" and o.get("aide", 0) == 1:
+		# The assistant collects, so a tap always opens the menu.
+		S.ui.open("make", o)
 	elif i["k"] == "make":
 		var got = S.run("made", [o["id"]])
 		if got.size() > 0:
@@ -340,6 +344,7 @@ func tap(o):
 			for id in got:
 				S.ui.fly("i_" + id, at, "store", S.out_of(o, id))
 		elif S.made(o) > 0:
+			S.ui.open("make", o)
 			full(S.first_made(o))
 		else:
 			S.ui.open("make", o)
