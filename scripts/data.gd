@@ -4,7 +4,7 @@ extends RefCounted
 const GRID = 16
 
 # Raised when an update adds things that older versions of the game cannot show.
-const VERSION = 2
+const VERSION = 3
 
 # New fields per level, and the faster rate after this level.
 const FIELDS = {"start": 6, "each": 3, "boost_level": 15, "boost": 5}
@@ -16,6 +16,18 @@ const LAND = [200, 800, 1800, 3200, 5000]
 # "luck" opens once the others are full: +5% chance each to double what is made.
 const UPS = {"par": 4, "out": 4, "spd": 10, "luck": 10}
 
+# Helpers work every few seconds while the game is open on at least one device.
+const HELPERS = {"gap": 3.0, "fields": 6}
+
+# The sales assistant: unlock level and hiring cost.
+const CLERK = {"l": 25, "c": 4000}
+
+# Cost of the 7th to 12th place at the farm stand.
+const MORE_STAND = [300, 900, 1800, 3000, 4500, 6500]
+
+# Farm stand prices: name, share of the full price, seconds to sell.
+const SALE = [["Quick", 0.8, 8.0], ["Fair", 1.0, 25.0], ["High", 1.4, 80.0]]
+
 # Cost of the 7th to 12th order.
 const MORE_ORDERS = [150, 600, 1350, 2400, 3750, 5400]
 
@@ -25,8 +37,8 @@ const PICKS = 3
 # Each flower bed this close to a hive makes honey 10% faster, up to 5 beds.
 const BEE_RANGE = 3
 
-# Special orders: unlock level, time limit in seconds, pay compared to normal prices, rest time.
-const SPECIAL = {"l": 3, "min": 300, "max": 900, "coins": 5.0, "xp": 3.0, "rest": 600, "retry": 300}
+# Special orders: unlock level, time limit in seconds, pay per base price (7.25 is 5x a normal order), rest time.
+const SPECIAL = {"l": 3, "min": 300, "max": 900, "coins": 7.25, "xp": 3.0, "rest": 600, "retry": 300}
 
 # Cost of the 2nd and 3rd special order, and of each 10% cut in the wait between them.
 const MORE_SPECIALS = [1500, 5000]
@@ -139,6 +151,7 @@ const THINGS = {
 	"kitchen": {"n": "Kitchen", "k": "make", "z": 2, "l": 7, "c": 700, "m": 1, "cat": "build"},
 	"weaver": {"n": "Weaver", "k": "make", "z": 2, "l": 8, "c": 1000, "m": 1, "cat": "build"},
 	"jam": {"n": "Jam maker", "k": "make", "z": 2, "l": 20, "c": 1800, "m": 1, "cat": "build"},
+	"hut": {"n": "Farmer's hut", "k": "hut", "z": 2, "l": 20, "c": 3000, "m": 1, "cat": "build"},
 	"tree_apple": {"n": "Apple tree", "k": "tree", "z": 1, "l": 25, "c": 120, "m": 8, "cat": "orchard", "give": "apple", "t": 480, "y": 3},
 	"tree_orange": {"n": "Orange tree", "k": "tree", "z": 1, "l": 28, "c": 180, "m": 8, "cat": "orchard", "give": "orange", "t": 720, "y": 3},
 	"tree_cherry": {"n": "Cherry tree", "k": "tree", "z": 1, "l": 30, "c": 260, "m": 8, "cat": "orchard", "give": "cherry", "t": 960, "y": 3},
@@ -187,6 +200,7 @@ const GOALS = [
 	["Collect 5 honey", "honey", 5, 700],
 	["Make 3 honey pancakes", "pancake", 3, 800],
 	["Reach level 20", "level", 20, 5000],
+	["Build the Farmer's hut", "hut", 1, 1000],
 	["Build the Jam maker", "jam", 1, 600],
 	["Make 3 jars of blueberry jam", "jam_blue", 3, 600],
 	["Reach level 25", "level", 25, 7000],

@@ -17,6 +17,9 @@ var snd_cache = {}
 var players = []
 var player_i = 0
 var quiet = false
+var helper_wait = 3.0
+var farmer_note = ""
+var hush = false
 
 func _ready():
 	randomize()
@@ -32,6 +35,10 @@ func _process(delta):
 	save_wait += delta
 	if dirty and save_wait > 3.0 and world.placing == null:
 		save_game()
+	helper_wait -= delta
+	if helper_wait <= 0.0 and world != null and ui != null:
+		helper_wait = D.HELPERS["gap"]
+		helpers_step()
 
 func _notification(what):
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
@@ -166,6 +173,10 @@ func tidy():
 	for o in d["orders"]:
 		if not o.has("id"):
 			o["id"] = new_id()
+	if not d.has("farmer"):
+		d["farmer"] = {"on": true, "crop": "", "spot": "", "at": 0.0}
+	if not d.has("clerk"):
+		d["clerk"] = {"hired": false, "on": true, "mode": 1, "keep": {}}
 	if not d.has("seq"):
 		d["seq"] = {}
 
@@ -408,6 +419,106 @@ func op_drop(i, id):
 	drop_order(i)
 	return true
 
+func op_more_stand(n):
+	if d["stand"].size() != n or n >= STAND_SLOTS + D.MORE_STAND.size() or not pay(D.MORE_STAND[n - STAND_SLOTS]):
+		return false
+	d["stand"].append({})
+	return true
+
+func op_farmer(k, v):
+	d["farmer"][k] = v
+	touch()
+	return true
+
+# Harvests and replants these fields. Returns how many were done.
+func op_tend(ids):
+	var f = d["farmer"]
+	var n = 0
+	if not f["on"] or count("hut") == 0:
+		return 0
+	for id in ids:
+		var o = obj_by(id)
+		if o == null or tend_block(o) != "":
+			continue
+		var crop = next_crop(o)
+		if o["crop"] != "":
+			harvest(o)
+		plant(o, crop)
+		f["spot"] = id
+		f["at"] = now()
+		n += 1
+	return n
+
+# The assistant of a fully upgraded building. aide: missing = not hired, 1 = working, 2 = resting.
+func op_aide(id):
+	var o = obj_by(id)
+	if o == null or o.has("aide") or not complete(o) or not pay(level_cost(o)):
+		return false
+	o["aide"] = 1
+	return true
+
+func op_aide_set(id, v):
+	var o = obj_by(id)
+	if o == null or not o.has("aide"):
+		return false
+	o["aide"] = v
+	touch()
+	return true
+
+# Collects what is done and fills the queue again. Returns how many things were done.
+func op_work(ids):
+	var n = 0
+	hush = true
+	for id in ids:
+		var o = obj_by(id)
+		if o == null or o.get("aide", 0) != 1:
+			continue
+		n += collect_made(o).size()
+		while o["q"].size() < o["slots"]:
+			var r = next_recipe(o)
+			if r == "" or not make(o, r):
+				break
+			o["last"] = r
+			n += 1
+	hush = false
+	return n
+
+func op_hire():
+	if d["clerk"]["hired"] or not unlocked(D.CLERK["l"]) or not pay(D.CLERK["c"]):
+		return false
+	d["clerk"]["hired"] = true
+	return true
+
+func op_clerk_set(k, v):
+	d["clerk"][k] = v
+	touch()
+	return true
+
+# How many of an item the sales assistant leaves in storage. Below 0 means never sell it.
+func op_keep(id, n):
+	if n < 0:
+		d["clerk"]["keep"].erase(id)
+	else:
+		d["clerk"]["keep"][id] = n
+	touch()
+	return true
+
+# got: [slot, sale id] to collect. put: [slot, item, amount] to offer. Returns how many were done.
+func op_clerk(got, put):
+	var c = d["clerk"]
+	var n = 0
+	if not c["hired"] or not c["on"]:
+		return 0
+	for g in got:
+		if sold(g[0]) and d["stand"][g[0]].get("k", "") == g[1]:
+			take_sale(g[0])
+			n += 1
+	for p in put:
+		if c["keep"].has(p[1]) and have(p[1]) - p[2] >= c["keep"][p[1]]:
+			if list_sale(p[0], p[1], p[2], sale_price(p[1], p[2], c["mode"]), sale_secs(p[2], c["mode"])):
+				n += 1
+	return n
+
 func op_list(slot, id, n, price, secs):
 	return list_sale(slot, id, n, price, secs)
 
@@ -559,6 +670,8 @@ func unlocks_at(l):
 	for id in D.RECIPES:
 		if D.RECIPES[id]["l"] == l:
 			out.append(["i_" + id, D.ITEMS[id]["n"]])
+	if D.CLERK["l"] == l:
+		out.append(["seller", "Sales assistant"])
 	return out
 
 # ---------- things on the farm ----------
@@ -639,7 +752,7 @@ func lucky(o, end, n):
 	return v - floor(v) < 0.05 * o["up"]["luck"]
 
 func cheer(id):
-	if not quiet:
+	if not quiet and not hush:
 		sfx("coin", 1.2)
 		ui.toast("Lucky! Double " + D.ITEMS[id]["n"].to_lower())
 
@@ -711,6 +824,149 @@ func harvest(o):
 	stat("harvest")
 	add_xp(D.ITEMS[c]["xp"])
 	return true
+
+# ---------- helpers ----------
+
+# Only one device does the work at a time, so two players do not repeat each other.
+func helpers_step():
+	var jobs = farm_jobs()
+	if not Net.helper_turn():
+		return
+	if jobs.size() > 0:
+		var ids = []
+		var crops = []
+		for o in jobs:
+			ids.append(o["id"])
+			crops.append(o["crop"])
+		if run("tend", [ids]) > 0:
+			world.tended(jobs, crops)
+	clerk_step()
+	var ids = []
+	for o in d["objs"]:
+		if o.get("aide", 0) == 1:
+			ids.append(o["id"])
+	if ids.size() > 0:
+		run("work", [ids])
+
+# True when every upgrade is full. Only buildings with a queue get an assistant.
+func complete(o):
+	return o.has("q") and mastered(o) and o["up"]["luck"] >= up_max(o, "luck")
+
+# The recipe after the last one in the building's order, skipping any without enough ingredients.
+func next_recipe(o):
+	var list = []
+	for id in D.RECIPES:
+		if D.RECIPES[id]["b"] == o["t"] and unlocked(D.RECIPES[id]["l"]):
+			list.append(id)
+	var start = 0
+	for i in range(list.size()):
+		if list[i] == o.get("last", ""):
+			start = i + 1
+	for i in range(list.size()):
+		var id = list[(start + i) % list.size()]
+		if has_all(D.RECIPES[id]["in"]):
+			return id
+	return ""
+
+func next_crop(o):
+	if d["farmer"]["crop"] != "":
+		return d["farmer"]["crop"]
+	return o["crop"]
+
+# Why the farm assistant can't work on a field now: "" means he can, "rest" means nothing to do.
+func tend_block(o):
+	if o["t"] != "field":
+		return "rest"
+	var crop = next_crop(o)
+	if crop == "" or (o["crop"] != "" and not ripe(o)):
+		return "rest"
+	if o["crop"] != "" and room(o["crop"]) < 2:
+		return "The silo is full"
+	if d["coins"] < D.CROPS[crop]["c"]:
+		return "Not enough coins for seeds"
+	return ""
+
+# The next few fields that need work, close together.
+func farm_jobs():
+	farmer_note = ""
+	var out = []
+	if not d["farmer"]["on"] or count("hut") == 0:
+		return out
+	var all = []
+	for o in d["objs"]:
+		if world.placing != null and is_same(world.placing["o"], o):
+			continue
+		var why = tend_block(o)
+		if why == "":
+			all.append(o)
+		elif why != "rest":
+			farmer_note = why
+	while all.size() > 0 and out.size() < D.HELPERS["fields"]:
+		var best = 0
+		if out.size() > 0:
+			var near = 9999.0
+			for i in range(all.size()):
+				var gap = Vector2(all[i]["x"] - out[0]["x"], all[i]["y"] - out[0]["y"]).length()
+				if gap < near:
+					near = gap
+					best = i
+		out.append(all[best])
+		all.remove_at(best)
+	return out
+
+# Collects finished sales, then fills the free places with what brings the most coins.
+func clerk_step():
+	var c = d["clerk"]
+	if not c["hired"] or not c["on"]:
+		return
+	var got = []
+	var free = []
+	for i in range(d["stand"].size()):
+		if sold(i):
+			got.append([i, d["stand"][i].get("k", "")])
+			free.append(i)
+		elif d["stand"][i].is_empty():
+			free.append(i)
+	var extra = {}
+	for id in c["keep"]:
+		if have(id) > c["keep"][id]:
+			extra[id] = have(id) - c["keep"][id]
+	var put = []
+	for i in free:
+		if ui.panel == "stand" and ui.pick_slot == i:
+			continue
+		var best = ""
+		var top = 0
+		for id in extra:
+			var coins = D.ITEMS[id]["p"] * min(10, extra[id])
+			if coins > top:
+				top = coins
+				best = id
+		if best == "":
+			break
+		var n = min(10, extra[best])
+		put.append([i, best, n])
+		extra[best] -= n
+		if extra[best] <= 0:
+			extra.erase(best)
+	if got.size() + put.size() > 0 and run("clerk", [got, put]) > 0 and got.size() > 0:
+		world.clerk_paid(got.size())
+
+# Everything the farm can make at this level, plus what is in storage.
+func sellable():
+	var out = []
+	for id in D.ITEMS:
+		var l = 999
+		if D.CROPS.has(id):
+			l = D.CROPS[id]["l"]
+		elif D.RECIPES.has(id):
+			l = D.RECIPES[id]["l"]
+		for t in D.THINGS:
+			if D.THINGS[t].get("give", "") == id:
+				l = D.THINGS[t]["l"]
+		if unlocked(l) or have(id) > 0 or d["clerk"]["keep"].has(id):
+			out.append(id)
+	return out
 
 # ---------- orchard ----------
 
@@ -1020,8 +1276,14 @@ func send_special(i):
 
 # ---------- farm stand ----------
 
+func sale_price(id, n, mode):
+	return max(1, int(round(D.ITEMS[id]["p"] * n * D.SALE[mode][1])))
+
+func sale_secs(n, mode):
+	return D.SALE[mode][2] * (1.0 + n * 0.25)
+
 func list_sale(slot, id, n, price, secs):
-	if have(id) < n or not d["stand"][slot].is_empty():
+	if n < 1 or slot >= d["stand"].size() or have(id) < n or not d["stand"][slot].is_empty():
 		return false
 	take_item(id, n)
 	d["stand"][slot] = {"id": id, "n": n, "coins": price, "end": now() + secs, "k": new_id()}
@@ -1033,7 +1295,7 @@ func sold(slot):
 
 func stand_ready():
 	var n = 0
-	for i in range(STAND_SLOTS):
+	for i in range(d["stand"].size()):
 		if sold(i):
 			n += 1
 	return n

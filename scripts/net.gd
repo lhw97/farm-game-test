@@ -426,6 +426,22 @@ func on_people(what, path, data):
 			for k in data:
 				people[at[1]][k] = data[k]
 
+# True when this device should do the work of the farm helpers.
+func helper_turn():
+	if code == "":
+		return true
+	if not online or outdated:
+		return false
+	for k in people:
+		if str(k) < uid and is_here(people[k]):
+			return false
+	return true
+
+func is_here(p):
+	if typeof(p) != TYPE_DICTIONARY or p.get("at", null) == null:
+		return false
+	return S.now() - float(p["at"]) / 1000.0 < 40.0
+
 func my_name():
 	var s = email.split("@")[0]
 	var short = s.rstrip("0123456789")
@@ -438,9 +454,7 @@ func count_friends():
 	var now = []
 	for k in people:
 		var p = people[k]
-		if k == uid or typeof(p) != TYPE_DICTIONARY or p.get("at", null) == null:
-			continue
-		if S.now() - float(p["at"]) / 1000.0 < 40.0:
+		if k != uid and is_here(p):
 			now.append(str(p.get("name", "Friend")))
 	if now != friends:
 		var line = ""

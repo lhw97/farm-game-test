@@ -25,6 +25,8 @@ var forest = []
 var all_trees = []
 var cleared = 0
 var pops = {}
+var farmer_at = null
+var farmer_face = 1.0
 
 func _ready():
 	S.world = self
@@ -87,6 +89,7 @@ func _process(delta):
 		if held_time > 0.5 and held["t"] != "board" and held["t"] != "stand":
 			mode = ""
 			begin_move(held)
+	walk_farmer(delta)
 	clamp_cam()
 	queue_redraw()
 
@@ -362,9 +365,63 @@ func tap(o):
 		S.ui.open("orders")
 	elif i["k"] == "stand":
 		S.ui.open("stand")
+	elif i["k"] == "hut":
+		S.ui.open("hut", o)
 	else:
 		pop(o)
 		S.sfx("tap")
+
+# ---------- helpers ----------
+
+func tended(list, crops):
+	for n in range(list.size()):
+		pop(list[n])
+		if crops[n] != "" and S.ui.panel == "" and seen(center_of(list[n]), 0.0):
+			S.ui.fly("i_" + crops[n], to_screen(center_of(list[n])), "store", 1)
+
+func clerk_paid(n):
+	for o in S.d["objs"]:
+		if o["t"] == "stand" and S.ui.panel == "" and seen(center_of(o), 0.0):
+			S.ui.fly("u_coin", to_screen(center_of(o)), "coin", n)
+
+func hut():
+	var found = null
+	for o in S.d["objs"]:
+		if o["t"] == "hut":
+			found = o
+	return found
+
+# Walks to the field he worked on last, and back to his hut when there is nothing to do.
+func walk_farmer(delta):
+	var h = hut()
+	if h == null:
+		farmer_at = null
+		return
+	var to = Vector2(h["x"] + 1.95, h["y"] + 1.95)
+	var f = S.d["farmer"]
+	if f["on"] and S.now() - f["at"] < 7.0:
+		var o = S.obj_by(f["spot"])
+		if o != null:
+			to = Vector2(o["x"] + 0.5, o["y"] + 0.9)
+	if farmer_at == null:
+		farmer_at = to
+	var way = to - farmer_at
+	var side = way.x - way.y
+	if abs(side) > 0.05:
+		farmer_face = sign(side)
+	farmer_at = farmer_at.move_toward(to, delta * max(3.0, way.length() * 1.2))
+
+func draw_farmer():
+	var hop = abs(sin(clock * 2.0)) * 1.5
+	if S.d["farmer"]["on"] and S.now() - S.d["farmer"]["at"] < 7.0:
+		hop = abs(sin(clock * 9.0)) * 5.0
+	sprite("farmer", iso(farmer_at.x, farmer_at.y) + Vector2(0, 4.0 - hop), 0.66 * farmer_face, 0.66)
+
+func draw_worker(o):
+	sprite("worker", iso(o["x"] + 0.5, o["y"] + 1.95) + Vector2(0, 2.0 - abs(sin(clock * 5.0 + o["x"])) * 3.0), 0.62, 0.62)
+
+func draw_seller(o):
+	sprite("seller", iso(o["x"] + 0.3, o["y"] + 1.95) + Vector2(0, 2.0 - abs(sin(clock * 2.0 + 1.0)) * 1.5), 0.66, 0.66)
 
 # ---------- placing ----------
 
@@ -498,16 +555,26 @@ func _draw():
 	for o in S.d["objs"]:
 		if seen(center_of(o), 260.0 * zoom):
 			list.append({"d": o["x"] + o["y"] + S.info(o)["z"], "o": o})
+	if farmer_at != null:
+		list.append({"d": farmer_at.x + farmer_at.y + 0.11, "o": null})
 	list.sort_custom(by_depth)
 	for e in list:
+		if e["o"] == null:
+			draw_farmer()
+			continue
 		draw_obj(e["o"])
+		if e["o"]["t"] == "stand" and S.d["clerk"]["hired"]:
+			draw_seller(e["o"])
+		elif e["o"].get("aide", 0) == 1:
+			draw_worker(e["o"])
 	draw_truck()
 	draw_forest(false)
 	for i in range(4):
 		var cx = fmod(i * 900.0 + clock * 14.0, 3800.0) - 1900.0
 		sprite("cloud", Vector2(cx, 180.0 + noise(i, 1) * 900.0), 4.5, 4.5, 0.0, Color(1, 1, 1, 0.07))
 	for e in list:
-		draw_bubble(e["o"])
+		if e["o"] != null:
+			draw_bubble(e["o"])
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func draw_forest(back):
@@ -664,6 +731,10 @@ func draw_bubble(o):
 	elif i["k"] == "board" and S.orders_ready() > 0:
 		icon = "u_check"
 		up = 125.0
+	elif i["k"] == "hut" and S.farmer_note != "":
+		icon = "u_store"
+		if S.farmer_note.begins_with("Not"):
+			icon = "u_coin"
 	elif i["k"] == "stand" and S.stand_ready() > 0:
 		icon = "u_coin"
 		up = 140.0
