@@ -84,7 +84,7 @@ func new_game():
 	d = {
 		"v": 1, "coins": 100, "xp": 0, "level": 1, "vol": 0.8, "ui": 1.0,
 		"items": {"wheat": 4}, "cap": {"silo": 50, "barn": 50},
-		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0, "land": 0, "special": new_special(0.0),
+		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0, "land": 0, "special": new_special(0.0), "cap100": true,
 	}
 	var start = [["house", 5, 1], ["barn", 8, 1], ["silo", 11, 1], ["board", 14, 5], ["stand", 14, 9]]
 	for s in start:
@@ -154,6 +154,11 @@ func tidy():
 			o["up"]["luck"] = 0
 	if not d.has("special"):
 		d["special"] = new_special(0.0)
+	# One time: storage upgrades bought at +25 now count as +100.
+	if not d.has("cap100"):
+		d["cap100"] = true
+		for s in d["cap"]:
+			d["cap"][s] = 50 + int((d["cap"][s] - 50) / 25) * 100
 	if not d.has("land"):
 		d["land"] = 0
 	for o in d["orders"]:
