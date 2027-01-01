@@ -39,6 +39,28 @@
           ".validate": false
         }
       }
+    },
+    "chat": {
+      ".read": "auth != null && auth.token.email_verified === true && root.child('players').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true",
+      "$msg": {
+        ".write": "auth != null && auth.token.email_verified === true && root.child('players').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true && !data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['uid', 'name', 'text', 'at'])",
+        "uid": {
+          ".validate": "newData.val() === auth.uid"
+        },
+        "name": {
+          ".validate": "newData.isString() && newData.val().length <= 20"
+        },
+        "text": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 300"
+        },
+        "at": {
+          ".validate": "newData.val() === now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

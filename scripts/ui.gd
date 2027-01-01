@@ -218,6 +218,9 @@ func act(id, arg, at):
 	if id == "close":
 		S.sfx("tap")
 		close()
+	elif id == "open" and arg == "chat":
+		S.sfx("tap")
+		Net.open_chat()
 	elif id == "open":
 		open(arg)
 	elif id == "mute":
@@ -604,6 +607,8 @@ func draw_hud():
 		round_button(Vector2(m + 48, by), "u_shop", "shop", "Shop")
 		round_button(Vector2(v.x - m - 48, by), "u_store", "store", "Storage")
 		round_button(Vector2(v.x - m - 158, by), "u_orders", "orders", "Orders", S.orders_ready())
+		if Net.code == Net.HOME:
+			round_button(Vector2(v.x - m - 48, by - 112.0), "u_chat", "chat", "Chat", Net.unread)
 
 func tray_list():
 	var list = []

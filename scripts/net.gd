@@ -22,6 +22,8 @@ var watch_at = 0.0
 var retry_at = 0.0
 var people = {}
 var friends = []
+var chat_at = 0.0
+var unread = 0
 var sent_at = 0.0
 var wait = 0.0
 var idle = 0.0
@@ -70,6 +72,7 @@ func _ready():
 		save_meta()
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval(J.CODE, true)
+		JavaScriptBridge.eval(J.CHAT, true)
 	read_return()
 
 func save_meta():
@@ -329,11 +332,17 @@ func live_step(delta):
 	beat_at -= delta
 	watch_at -= delta
 	retry_at -= delta
+	chat_at -= delta
 	if token != "" and timed and opened != token and retry_at <= 0.0 and Time.get_unix_time_from_system() < token_end:
 		opened = token
 		web("farmNet.open('farm'," + JSON.stringify(farm_url(code)) + ")")
 		watch_at = 0.0
 		beat_at = 0.0
+		chat_at = 0.0
+	if opened != "" and chat_at <= 0.0:
+		chat_at = 3600.0
+		var args = [C.DB_URL.trim_suffix("/") + "/chat", token, uid, my_name()]
+		web("farmChat.start(..." + JSON.stringify(args) + ")")
 	if opened != "" and watch_at <= 0.0:
 		watch_at = 3600.0
 		web("farmNet.open('online'," + JSON.stringify(C.DB_URL.trim_suffix("/") + "/online.json?auth=" + token) + ")")
@@ -352,7 +361,16 @@ func live_step(delta):
 		count_friends()
 
 func on_live(who, what, raw):
-	if who == "app":
+	if who == "chat":
+		if what == "unread":
+			unread = int(raw)
+		elif what == "new":
+			S.sfx("pop", 1.3)
+			if unread == 0:
+				S.ui.toast("New message from " + raw)
+		elif what == "end":
+			chat_at = 30.0
+	elif who == "app":
 		retry_at = 0.0
 		beat_at = 0.0
 		stale = true
@@ -420,6 +438,11 @@ func count_friends():
 			continue
 		if S.now() - float(p["at"]) / 1000.0 < 40.0:
 			now.append(str(p.get("name", "Friend")))
+	if now != friends:
+		var line = ""
+		if now.size() > 0:
+			line = ", ".join(PackedStringArray(now)) + " is online"
+		web("farmChat.who(" + JSON.stringify(line) + ")")
 	for s in now:
 		if not friends.has(s):
 			S.ui.toast(s + " is here")
@@ -430,11 +453,15 @@ func count_friends():
 
 func hang_up():
 	if OS.has_feature("web"):
-		web("farmNet.bye();farmNet.u='';farmNet.shut('farm');farmNet.shut('online')")
+		web("farmNet.bye();farmNet.u='';farmNet.shut('farm');farmNet.shut('online');farmChat.stop()")
 	live = false
 	opened = ""
 	people = {}
 	friends = []
+	unread = 0
+
+func open_chat():
+	web("farmChat.show()")
 
 # The shared farm was deleted in Firebase, so go back to the solo farm.
 func gone():
