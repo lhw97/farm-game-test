@@ -410,7 +410,7 @@ func walk_farmer(delta):
 		return
 	var to = Vector2(h["x"] + 1.95, h["y"] + 1.95)
 	var f = S.d["farmer"]
-	if f["on"] and S.now() - f["at"] < 7.0:
+	if S.on_shift(f) and S.now() - f["at"] < 7.0:
 		var o = S.obj_by(f["spot"])
 		if o != null:
 			to = Vector2(o["x"] + 0.5, o["y"] + 0.9)
@@ -424,7 +424,7 @@ func walk_farmer(delta):
 
 func draw_farmer():
 	var hop = abs(sin(clock * 2.0)) * 1.5
-	if S.d["farmer"]["on"] and S.now() - S.d["farmer"]["at"] < 7.0:
+	if S.on_shift(S.d["farmer"]) and S.now() - S.d["farmer"]["at"] < 7.0:
 		hop = abs(sin(clock * 9.0)) * 5.0
 	sprite("farmer", iso(farmer_at.x, farmer_at.y) + Vector2(0, 4.0 - hop), 0.66 * farmer_face, 0.66)
 

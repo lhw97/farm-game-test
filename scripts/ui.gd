@@ -431,8 +431,12 @@ func act(id, arg, at):
 		if S.run("aide", [obj["id"]]):
 			S.sfx("level")
 			S.world.pop(obj)
-	elif id == "aide_set":
-		S.run("aide_set", [obj["id"], arg])
+	elif id == "shift":
+		if S.run("shift", arg):
+			S.sfx("coin")
+			S.helper_wait = 0.5
+	elif id == "pause" or id == "resume":
+		S.run(id, [arg])
 		S.sfx("tap")
 	elif id == "hire":
 		if S.run("hire"):
@@ -445,6 +449,8 @@ func act(id, arg, at):
 		S.sfx("tap")
 	elif id == "keep":
 		S.run("keep", [keep_sel, arg])
+		# Time to finish choosing before the next sale.
+		S.helper_wait = D.HELPERS["gap"]
 		S.sfx("tap")
 	elif id == "sale":
 		if S.run("sale", [arg, S.d["stand"][arg].get("k", "")]):
@@ -1107,7 +1113,9 @@ func draw_upgrade():
 	var i = S.info(obj)
 	var pen = i["k"] == "pen"
 	var high = 730.0
-	if not pen:
+	if obj.has("aide"):
+		high = 924.0
+	elif not pen:
 		high = 840.0
 	var r = frame(i["n"] + " upgrades", 720.0, high)
 	var w = r.size.x
@@ -1206,17 +1214,19 @@ func draw_aide(c):
 	icon("worker", c.position + Vector2(50, 50), 84)
 	text("Assistant", c.position + Vector2(98, 34), 24)
 	var line = "Collects and keeps the queue full"
-	if obj.get("aide", 0) == 2:
-		line = "Resting"
-	elif obj.has("aide") and not S.complete(obj):
-		line = "Waits until all upgrades are full"
+	if obj.has("aide"):
+		box(Rect2(c.position, Vector2(w, 184)), PAPER, 18, Color("#dcc592"), 3)
+		icon("worker", c.position + Vector2(50, 50), 84)
+		text("Assistant", c.position + Vector2(98, 34), 24)
+		line = shift_line(obj)
+		if not S.complete(obj):
+			line = "Waits until all upgrades are full"
+		elif S.on_shift(obj) or obj["left"] > 0:
+			shift_switch(obj["id"], b)
+		draw_shifts(obj["id"], c.position + Vector2(14, 104), w - 28.0)
 	text_fit(line, c.position + Vector2(98, 66), 20, w - 290.0, Color("#8a5a10"))
 	if not obj.has("aide"):
 		button("aide", null, b, str(S.level_cost(obj)), GREEN, S.d["coins"] >= S.level_cost(obj), "u_coin")
-	elif obj["aide"] == 1:
-		button("aide_set", 2, b, "Turn off", WOOD)
-	else:
-		button("aide_set", 1, b, "Turn on", GREEN)
 
 func draw_store():
 	var r = big_frame("Storage", 1000.0)
@@ -1523,29 +1533,48 @@ func draw_stand():
 			text(str(s["coins"]) + " coins", Vector2(mid.x, c.end.y - 50.0), 22, DARK, 1)
 			text("Buyer in " + fmt(s["end"] - S.now()), Vector2(mid.x, c.end.y - 22.0), 18, Color("#8a5a10"), 1)
 
-# On and off switch shared by both helpers.
-func helper_switch(id, r, on):
-	if on:
-		button(id, ["on", false], r, "Turn off", WOOD)
+# What an assistant is doing with the paid time.
+func shift_line(h):
+	if S.on_shift(h):
+		return "Working: " + fmt(S.shift_left(h)) + " left"
+	if h["left"] > 0:
+		return "Paused: " + fmt(h["left"]) + " left"
+	return "Pay to start"
+
+func shift_switch(who, r):
+	if S.on_shift(S.helper(who)):
+		button("pause", who, r, "Pause", WOOD)
 	else:
-		button(id, ["on", true], r, "Turn on", GREEN)
+		button("resume", who, r, "Resume", GREEN)
+
+# The four lengths of work to pay for.
+func draw_shifts(who, p, width):
+	var n = D.SHIFTS.size()
+	var w = (width - (n - 1) * 10.0) / n
+	for i in range(n):
+		var mins = D.SHIFTS[i]
+		var cost = S.shift_cost(who, mins)
+		var c = Rect2(p + Vector2(i * (w + 10.0), 0), Vector2(w, 70))
+		text(str(mins) + " min", c.position + Vector2(w / 2.0, 9), 19, DARK, 1)
+		button("shift", [who, mins], Rect2(c.position + Vector2(0, 22), Vector2(w, 48)), str(cost), GOLD, S.d["coins"] >= cost and S.can_work(S.helper(who)), "u_coin")
 
 func draw_hut():
-	var r = frame("Farmer's hut", 700.0, 590.0)
+	var r = frame("Farmer's hut", 700.0, 680.0)
 	var f = S.d["farmer"]
 	var p = r.position
 	icon("farmer", p + Vector2(54, 66), 124)
 	text("Farm assistant", p + Vector2(112, 36), 28)
 	var line = "Harvests ripe crops and plants again"
 	var col = Color("#8a5a10")
-	if not f["on"]:
-		line = "Resting"
-	elif S.farmer_note != "":
+	if S.on_shift(f) and S.farmer_note != "":
 		line = S.farmer_note
 		col = RED
 	text_fit(line, p + Vector2(112, 72), 20, 350.0, col)
-	text_fit("Works while the game is open", p + Vector2(112, 102), 18, 350.0, Color("#8a5a10"))
-	helper_switch("farmer", Rect2(r.end.x - 164.0, p.y + 30.0, 164, 62), f["on"])
+	text_fit(shift_line(f), p + Vector2(112, 102), 20, 350.0, Color("#8a5a10"))
+	if S.on_shift(f) or f["left"] > 0:
+		shift_switch("farmer", Rect2(r.end.x - 158.0, p.y + 30.0, 158, 56))
+	draw_shifts("farmer", p + Vector2(0, 140), r.size.x)
+	p.y += 90.0
 	text("After a harvest, plant", p + Vector2(0, 160), 24)
 	var list = [""]
 	for id in D.CROPS:
@@ -1582,21 +1611,28 @@ func draw_clerk():
 		return
 	var r = big_frame("Sales assistant", 1040.0)
 	var p = r.position
-	helper_switch("clerk_set", Rect2(p, Vector2(150, 52)), c["on"])
 	for i in range(3):
-		tab("clerk_set", ["mode", i], Rect2(p + Vector2(174.0 + i * 126.0, 0), Vector2(116, 54)), D.SALE[i][0], c["mode"] == i)
-	var line = "Working"
-	if not c["on"]:
-		line = "Resting"
+		tab("clerk_set", ["mode", i], Rect2(p + Vector2(i * 126.0, 0), Vector2(116, 54)), D.SALE[i][0], c["mode"] == i)
+	var line = shift_line(c)
+	var pw = r.size.x
+	if not tall():
+		pw = 520.0
 	var low = 100.0
-	var top = 74.0
+	var top = 146.0
+	var side_x = 380.0
 	if tall():
 		low = 180.0
-		top = 104.0
-		text(line, Vector2(r.end.x, p.y + 27.0), 22, Color("#8a5a10"), 2)
-		text_fit("Only items marked Keep are sold, down to that number.", p + Vector2(0, 78), 20, r.size.x, Color("#8a5a10"))
+		top = 188.0
+		text_fit(line + ". Sells only items marked Keep.", p + Vector2(0, 166), 20, r.size.x, Color("#8a5a10"))
+		line = ""
 	else:
-		text_fit(line + ". Only items marked Keep are sold.", Vector2(r.end.x, p.y + 27.0), 20, r.size.x - 570.0, Color("#8a5a10"), 2)
+		text_fit("Only items marked Keep are sold.", p + Vector2(540, 100), 20, r.size.x - 540.0, Color("#8a5a10"))
+	if S.on_shift(c) or c["left"] > 0:
+		shift_switch("clerk", Rect2(r.end.x - 120.0, p.y, 120, 54))
+		text_fit(line, Vector2(p.x + side_x, p.y + 27.0), 20, r.size.x - side_x - 130.0, Color("#8a5a10"))
+	else:
+		text_fit(line, Vector2(p.x + side_x, p.y + 27.0), 20, r.size.x - side_x, Color("#8a5a10"))
+	draw_shifts("clerk", p + Vector2(0, 66), pw)
 	draw_cells(p + Vector2(0, top), r.size.x, r.size.y - top - low - 8.0, S.sellable(), "keep_sel", keep_sel, c["keep"])
 	var b = Rect2(p + Vector2(0, r.size.y - low), Vector2(r.size.x, low))
 	box(b, PAPER, 20, Color("#dcc592"), 3)

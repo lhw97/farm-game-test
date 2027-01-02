@@ -20,6 +20,7 @@ var quiet = false
 var helper_wait = 3.0
 var farmer_note = ""
 var hush = false
+var on_duty = {}
 
 func _ready():
 	randomize()
@@ -191,9 +192,17 @@ func tidy():
 		if not d["orders"][i].has("big"):
 			make_big(d["orders"][i])
 	if not d.has("farmer"):
-		d["farmer"] = {"on": true, "crop": "", "spot": "", "at": 0.0}
+		d["farmer"] = {"crop": "", "spot": "", "at": 0.0}
 	if not d.has("clerk"):
-		d["clerk"] = {"hired": false, "on": true, "mode": 1, "keep": {}}
+		d["clerk"] = {"hired": false, "mode": 1, "keep": {}}
+	# Every assistant has the end of the paid time, and the seconds left when paused.
+	for h in [d["farmer"], d["clerk"]] + d["objs"]:
+		if h.has("aide"):
+			h["aide"] = 1
+		if (h.has("aide") or h.has("crop") and h.has("spot") or h.has("keep")) and not h.has("left"):
+			h["end"] = 0.0
+			h["left"] = 0
+			h.erase("on")
 	if not d.has("seq"):
 		d["seq"] = {}
 
@@ -447,11 +456,38 @@ func op_farmer(k, v):
 	touch()
 	return true
 
+# Pays an assistant for more minutes. who: "farmer", "clerk" or the id of a building.
+func op_shift(who, mins):
+	var h = helper(who)
+	if h == null or not can_work(h) or not D.SHIFTS.has(mins) or not pay(shift_cost(who, mins)):
+		return false
+	h["end"] = now() + shift_left(h) + mins * 60.0
+	h["left"] = 0
+	return true
+
+func op_pause(who):
+	var h = helper(who)
+	if h == null or not on_shift(h):
+		return false
+	h["left"] = int(ceil(shift_left(h)))
+	h["end"] = 0.0
+	touch()
+	return true
+
+func op_resume(who):
+	var h = helper(who)
+	if h == null or not can_work(h) or on_shift(h) or h["left"] < 1:
+		return false
+	h["end"] = now() + h["left"]
+	h["left"] = 0
+	touch()
+	return true
+
 # Harvests and replants these fields. Returns how many were done.
 func op_tend(ids):
 	var f = d["farmer"]
 	var n = 0
-	if not f["on"] or count("hut") == 0:
+	if not on_shift(f) or count("hut") == 0:
 		return 0
 	for id in ids:
 		var o = obj_by(id)
@@ -482,23 +518,19 @@ func op_refund(id, lv):
 	d["coins"] += refund_of(o)
 	o["lv"] = 1
 	o.erase("aide")
+	o.erase("end")
+	o.erase("left")
 	clear_up(o)
 	return true
 
-# The assistant of a fully upgraded building. aide: missing = not hired, 1 = working, 2 = resting.
+# Hires the assistant of a fully upgraded building.
 func op_aide(id):
 	var o = obj_by(id)
 	if o == null or o.has("aide") or not complete(o) or not pay(level_cost(o)):
 		return false
 	o["aide"] = 1
-	return true
-
-func op_aide_set(id, v):
-	var o = obj_by(id)
-	if o == null or not o.has("aide"):
-		return false
-	o["aide"] = v
-	touch()
+	o["end"] = 0.0
+	o["left"] = 0
 	return true
 
 # Collects what is done and fills the queue again. Returns how many things were done.
@@ -543,7 +575,7 @@ func op_keep(id, n):
 func op_clerk(got, put):
 	var c = d["clerk"]
 	var n = 0
-	if not c["hired"] or not c["on"]:
+	if not c["hired"] or not on_shift(c):
 		return 0
 	for g in got:
 		if sold(g[0]) and d["stand"][g[0]].get("k", "") == g[1]:
@@ -801,6 +833,9 @@ func spent(o):
 	return n
 
 func clear_up(o):
+	# His paid time waits while points are being moved around.
+	if o.has("aide"):
+		op_pause(o["id"])
 	for k in o["up"]:
 		o["up"][k] = 0
 	if o.has("q"):
@@ -815,9 +850,8 @@ func refund_of(o):
 		n += level_cost(o)
 	return n
 
-# He waits while points are being moved around.
 func aide_works(o):
-	return o.get("aide", 0) == 1 and complete(o)
+	return o.has("aide") and on_shift(o) and complete(o)
 
 func level_cost(o):
 	return (50 + info(o)["c"]) * o["lv"]
@@ -890,8 +924,59 @@ func harvest(o):
 
 # ---------- helpers ----------
 
+# The record of an assistant, or null when not hired.
+func helper(who):
+	var h = null
+	if who == "farmer":
+		if count("hut") > 0:
+			h = d["farmer"]
+	elif who == "clerk":
+		if d["clerk"]["hired"]:
+			h = d["clerk"]
+	else:
+		var o = obj_by(who)
+		if o != null and o.has("aide"):
+			h = o
+	return h
+
+func shift_cost(who, mins):
+	if D.PAY.has(who):
+		return D.PAY[who] * mins
+	return int((info(obj_by(who))["c"] + 50) / 10) * mins
+
+# After a reset, a building's assistant waits until all upgrades are full.
+func can_work(h):
+	return not h.has("aide") or complete(h)
+
+func on_shift(h):
+	return now() < h["end"]
+
+# Paid seconds that are left, also while paused.
+func shift_left(h):
+	if on_shift(h):
+		return h["end"] - now()
+	return float(h["left"])
+
+# Tells the player when paid time has run out.
+func shift_news():
+	var busy = {}
+	if on_shift(d["farmer"]):
+		busy["farmer"] = "Farm assistant"
+	if on_shift(d["clerk"]):
+		busy["clerk"] = "Sales assistant"
+	for o in d["objs"]:
+		if o.has("aide") and on_shift(o):
+			busy[o["id"]] = info(o)["n"] + " assistant"
+	for who in on_duty:
+		if not busy.has(who):
+			var h = helper(who)
+			if h != null and h["left"] < 1:
+				ui.toast(on_duty[who] + " has finished the paid time")
+	on_duty = busy
+
 # Only one device does the work at a time, so two players do not repeat each other.
 func helpers_step():
+	shift_news()
 	var jobs = farm_jobs()
 	if not Net.helper_turn():
 		return
@@ -953,7 +1038,7 @@ func tend_block(o):
 func farm_jobs():
 	farmer_note = ""
 	var out = []
-	if not d["farmer"]["on"] or count("hut") == 0:
+	if not on_shift(d["farmer"]) or count("hut") == 0:
 		return out
 	var all = []
 	for o in d["objs"]:
@@ -980,7 +1065,7 @@ func farm_jobs():
 # Collects finished sales, then fills the free places with what brings the most coins.
 func clerk_step():
 	var c = d["clerk"]
-	if not c["hired"] or not c["on"]:
+	if not c["hired"] or not on_shift(c):
 		return
 	var got = []
 	var free = []

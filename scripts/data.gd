@@ -4,7 +4,7 @@ extends RefCounted
 const GRID = 16
 
 # Raised when an update adds things that older versions of the game cannot show.
-const VERSION = 4
+const VERSION = 5
 
 # New fields per level, and the faster rate after this level.
 const FIELDS = {"start": 6, "each": 3, "boost_level": 15, "boost": 5}
@@ -18,6 +18,10 @@ const UPS = {"par": 4, "out": 4, "spd": 10, "luck": 10}
 
 # Helpers work every few seconds while the game is open on at least one device.
 const HELPERS = {"gap": 3.0, "fields": 6}
+
+# Assistants are paid for a number of minutes. Coins per minute; a building's price is its cost + 50, divided by 10.
+const SHIFTS = [5, 10, 15, 30]
+const PAY = {"farmer": 40, "clerk": 50}
 
 # The sales assistant: unlock level and hiring cost.
 const CLERK = {"l": 25, "c": 4000}
