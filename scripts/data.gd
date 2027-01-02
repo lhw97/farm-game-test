@@ -186,7 +186,7 @@ const THINGS = {
 
 # text, stat, target, coin reward
 const GOALS = [
-	["Swipe over the ripe wheat", "harvest", 4, 10],
+	["Tap wheat, or hold and swipe", "harvest", 4, 10],
 	["Plant wheat in 6 fields", "plant", 6, 10],
 	["Fill an order at the board", "order", 1, 15],
 	["Reach level 2", "level", 2, 40],

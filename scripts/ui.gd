@@ -304,6 +304,20 @@ func act(id, arg, at):
 		S.sfx("tap")
 		panel = "upgrade"
 		opened_at = clock
+	elif id == "reset_open":
+		panel = "reset"
+		S.sfx("tap")
+	elif id == "reset_back":
+		panel = "upgrade"
+		S.sfx("tap")
+	elif id == "reset":
+		if S.run("reset", [obj["id"], arg]):
+			panel = "upgrade"
+			S.sfx("build")
+	elif id == "refund":
+		if S.run("refund", [obj["id"], arg]):
+			panel = "upgrade"
+			S.sfx("coin")
 	elif id == "up_back":
 		S.sfx("tap")
 		panel = S.info(obj)["k"]
@@ -613,6 +627,8 @@ func _draw():
 		draw_pen()
 	elif panel == "upgrade":
 		draw_upgrade()
+	elif panel == "reset":
+		draw_reset()
 	elif panel == "tree":
 		draw_stump()
 	elif panel == "hut":
@@ -1148,6 +1164,32 @@ func draw_upgrade():
 	if not pen:
 		draw_aide(Rect2(r.position + Vector2(0, 562), Vector2(w, 100)))
 	button("up_back", null, Rect2(r.position + Vector2(0, high - 164.0), Vector2(150, 54)), "Back", WOOD)
+	if obj["lv"] > 1:
+		button("reset_open", null, Rect2(r.position + Vector2(w - 176.0, high - 164.0), Vector2(158, 54)), "Reset", WOOD)
+
+# Two ways to undo upgrades: points back, or coins back.
+func draw_reset():
+	var r = frame("Reset " + S.info(obj)["n"], 680.0, 590.0)
+	var w = r.size.x
+	var n = S.spent(obj)
+	var soft = Color("#8a5a10")
+	var a = Rect2(r.position, Vector2(w, 176))
+	box(a, PAPER, 18, Color("#dcc592"), 3)
+	icon("u_up", a.position + Vector2(50, 46), 60)
+	text("Take back points", a.position + Vector2(98, 34), 26)
+	text_fit("Choose your upgrades again. The level stays.", a.position + Vector2(98, 68), 20, w - 116.0, soft)
+	button("reset", n, Rect2(a.position + Vector2(w / 2.0 - 150.0, 102), Vector2(300, 58)), "Take back " + str(n), GREEN, n > 0)
+	var high = 176.0
+	var b = Rect2(r.position + Vector2(0, 190), Vector2(w, high))
+	box(b, PAPER, 18, Color("#dcc592"), 3)
+	icon("u_coin", b.position + Vector2(50, 46), 60)
+	text("Refund everything", b.position + Vector2(98, 34), 26)
+	var line = "Back to level 1, for all the coins you paid."
+	if obj.has("aide"):
+		line = "Back to level 1 without an assistant. All coins back."
+	text_fit(line, b.position + Vector2(98, 68), 20, w - 116.0, soft)
+	button("refund", obj["lv"], Rect2(b.position + Vector2(w / 2.0 - 150.0, 102), Vector2(300, 58)), "Get " + str(S.refund_of(obj)), GOLD, obj["lv"] > 1, "u_coin")
+	button("reset_back", null, Rect2(r.position + Vector2(0, 392), Vector2(150, 54)), "Back", WOOD)
 
 # The last row: an assistant who keeps the queue full.
 func draw_aide(c):
@@ -1166,6 +1208,8 @@ func draw_aide(c):
 	var line = "Collects and keeps the queue full"
 	if obj.get("aide", 0) == 2:
 		line = "Resting"
+	elif obj.has("aide") and not S.complete(obj):
+		line = "Waits until all upgrades are full"
 	text_fit(line, c.position + Vector2(98, 66), 20, w - 290.0, Color("#8a5a10"))
 	if not obj.has("aide"):
 		button("aide", null, b, str(S.level_cost(obj)), GREEN, S.d["coins"] >= S.level_cost(obj), "u_coin")
@@ -1719,7 +1763,7 @@ func draw_make():
 
 func draw_pen():
 	var i = S.info(obj)
-	var cap = S.pen_cap(obj)
+	var cap = max(S.pen_cap(obj), obj["an"].size())
 	var cols = min(cap, 7)
 	if tall():
 		cols = min(cap, 5)
@@ -1739,7 +1783,9 @@ func draw_pen():
 		box(c, PAPER, 18, Color("#dcc592"), 3)
 		icon(i["a"], c.position + Vector2(68, 70), 92)
 		var e = obj["an"][k]
-		if e == 0.0:
+		if e == 0.0 and k >= S.pen_cap(obj):
+			text("No room", c.position + Vector2(68, 154), 22, Color("#8a5a10"), 1)
+		elif e == 0.0:
 			text("Hungry", c.position + Vector2(68, 154), 22, RED, 1)
 		else:
 			var left = e - S.now()

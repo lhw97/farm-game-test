@@ -466,6 +466,25 @@ func op_tend(ids):
 		n += 1
 	return n
 
+# Gives back every spent point. n is the number of spent points.
+func op_reset(id, n):
+	var o = obj_by(id)
+	if o == null or not o.has("up") or n < 1 or spent(o) != n:
+		return false
+	clear_up(o)
+	return true
+
+# Back to level 1 for all the coins that were paid, the assistant included.
+func op_refund(id, lv):
+	var o = obj_by(id)
+	if o == null or not o.has("up") or lv < 2 or o["lv"] != lv:
+		return false
+	d["coins"] += refund_of(o)
+	o["lv"] = 1
+	o.erase("aide")
+	clear_up(o)
+	return true
+
 # The assistant of a fully upgraded building. aide: missing = not hired, 1 = working, 2 = resting.
 func op_aide(id):
 	var o = obj_by(id)
@@ -488,7 +507,7 @@ func op_work(ids):
 	hush = true
 	for id in ids:
 		var o = obj_by(id)
-		if o == null or o.get("aide", 0) != 1:
+		if o == null or not aide_works(o):
 			continue
 		n += collect_made(o).size()
 		while o["q"].size() < o["slots"]:
@@ -775,6 +794,31 @@ func cheer(id):
 		sfx("coin", 1.2)
 		ui.toast("Lucky! Double " + D.ITEMS[id]["n"].to_lower())
 
+func spent(o):
+	var n = 0
+	for k in o["up"]:
+		n += o["up"][k]
+	return n
+
+func clear_up(o):
+	for k in o["up"]:
+		o["up"][k] = 0
+	if o.has("q"):
+		replan(o)
+	touch()
+
+func refund_of(o):
+	var n = 0
+	for lv in range(1, o["lv"]):
+		n += (50 + info(o)["c"]) * lv
+	if o.has("aide"):
+		n += level_cost(o)
+	return n
+
+# He waits while points are being moved around.
+func aide_works(o):
+	return o.get("aide", 0) == 1 and complete(o)
+
 func level_cost(o):
 	return (50 + info(o)["c"]) * o["lv"]
 
@@ -862,7 +906,7 @@ func helpers_step():
 	clerk_step()
 	var ids = []
 	for o in d["objs"]:
-		if o.get("aide", 0) == 1:
+		if aide_works(o):
 			ids.append(o["id"])
 	if ids.size() > 0:
 		run("work", [ids])
@@ -1020,7 +1064,11 @@ func pen_ready(o):
 	return n
 
 func pen_hungry(o):
-	return o["an"].count(0.0)
+	var n = 0
+	for k in range(min(o["an"].size(), pen_cap(o))):
+		if o["an"][k] == 0.0:
+			n += 1
+	return n
 
 func pen_collect(o):
 	var id = info(o)["give"]
@@ -1047,7 +1095,8 @@ func pen_collect(o):
 func pen_feed(o):
 	var i = info(o)
 	var n = 0
-	for k in range(o["an"].size()):
+	# After a reset, animals without a place stay but are not fed.
+	for k in range(min(o["an"].size(), pen_cap(o))):
 		if o["an"][k] == 0.0 and have(i["feed"]) > 0:
 			take_item(i["feed"], 1)
 			o["an"][k] = now() + pen_time(o)

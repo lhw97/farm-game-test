@@ -17,6 +17,10 @@ var clock = 0.0
 var mode = ""
 var held = null
 var held_time = 0.0
+
+# Seconds to hold a ripe plant before a swipe harvests instead of moving the map.
+const HOLD = 0.25
+
 var start = Vector2.ZERO
 var placing = null
 var grab = Vector2.ZERO
@@ -86,7 +90,10 @@ func _process(delta):
 			cam_to = null
 	if mode == "maybe" and held != null:
 		held_time += delta
-		if held_time > 0.5 and held["t"] != "board" and held["t"] != "stand":
+		if held_time > HOLD and can_pick(held, to_world(start)):
+			mode = "harvest"
+			reap(held)
+		elif held_time > 0.5 and held["t"] != "board" and held["t"] != "stand":
 			mode = ""
 			begin_move(held)
 	walk_farmer(delta)
@@ -168,7 +175,7 @@ func object_at(p):
 			best = o
 	return best
 
-# Ripe plants and fruit trees can be picked by touching or swiping.
+# Ripe plants and fruit trees can be picked by a tap, or by holding and then swiping.
 func can_pick(o, w):
 	if o == null:
 		return false
@@ -189,9 +196,6 @@ func press(p):
 			grab = un_iso(to_world(p)) - Vector2(held["x"], held["y"])
 		return
 	mode = "maybe"
-	if can_pick(held, to_world(p)):
-		mode = "harvest"
-		reap(held)
 
 func drag(p, delta):
 	if mode == "maybe" and p.distance_to(start) > 16.0:
@@ -215,7 +219,9 @@ func drag(p, delta):
 
 func release(_p):
 	if mode == "maybe":
-		if held != null:
+		if can_pick(held, to_world(start)):
+			reap(held)
+		elif held != null:
 			tap(held)
 	mode = ""
 	held = null
@@ -333,7 +339,7 @@ func tap(o):
 			S.ui.toast("Fed " + str(fed))
 		else:
 			S.ui.open("pen", o)
-	elif i["k"] == "make" and o.get("aide", 0) == 1:
+	elif i["k"] == "make" and S.aide_works(o):
 		# The assistant collects, so a tap always opens the menu.
 		S.ui.open("make", o)
 	elif i["k"] == "make":
@@ -570,7 +576,7 @@ func _draw():
 		draw_obj(e["o"])
 		if e["o"]["t"] == "stand" and S.d["clerk"]["hired"]:
 			draw_seller(e["o"])
-		elif e["o"].get("aide", 0) == 1:
+		elif S.aide_works(e["o"]):
 			draw_worker(e["o"])
 	draw_truck()
 	draw_forest(false)
