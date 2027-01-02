@@ -4,7 +4,7 @@ extends RefCounted
 const GRID = 16
 
 # Raised when an update adds things that older versions of the game cannot show.
-const VERSION = 3
+const VERSION = 4
 
 # New fields per level, and the faster rate after this level.
 const FIELDS = {"start": 6, "each": 3, "boost_level": 15, "boost": 5}
@@ -25,14 +25,26 @@ const CLERK = {"l": 25, "c": 4000}
 # Cost of the 7th to 12th place at the farm stand.
 const MORE_STAND = [300, 900, 1800, 3000, 4500, 6500]
 
+# Amounts to pick quickly at the farm stand. Above the first one they need this level.
+const BULK = {"l": 25, "sizes": [10, 20, 30, 40, 50]}
+
+# Space added by each storage upgrade. Later ones add as much as the last.
+const SPACE = [50, 100, 200, 300, 400, 500]
+
 # Farm stand prices: name, share of the full price, seconds to sell.
 const SALE = [["Quick", 0.8, 8.0], ["Fair", 1.0, 25.0], ["High", 1.4, 80.0]]
 
 # Orders 7 to 12 ask for this many times more and pay that much more too.
 const BIG_ORDER = 5
 
-# Cost of the 7th to 12th order.
-const MORE_ORDERS = [150, 600, 1350, 2400, 3750, 5400]
+# Orders 13 to 18 ask for 4 items, this many times a normal amount and up to a limit of each.
+const BULK_ORDER = {"times": 10, "max": 100, "kinds": 4}
+
+# Cost of the 7th to 18th order.
+const MORE_ORDERS = [150, 600, 1350, 2400, 3750, 5400, 7350, 9600, 12150, 15000, 18150, 21600]
+
+# The three sizes of orders, also used for the three special orders.
+const TIERS = ["Normal", "Big", "Bulk"]
 
 # A fruit tree gives fruit this many times before it must be planted again.
 const PICKS = 3
@@ -40,8 +52,8 @@ const PICKS = 3
 # Each flower bed this close to a hive makes honey 10% faster, up to 5 beds.
 const BEE_RANGE = 3
 
-# Special orders: unlock level, time limit in seconds, pay per base price (7.25 is 5x a normal order), rest time.
-const SPECIAL = {"l": 3, "min": 300, "max": 900, "coins": 7.25, "xp": 3.0, "rest": 600, "retry": 300}
+# Special orders: unlock level, time limits in minutes for each size, pay per base price (7.25 is 5x a normal order), rest time.
+const SPECIAL = {"l": 3, "mins": [[5, 8], [8, 12], [12, 15]], "coins": 7.25, "xp": 3.0, "rest": 600, "retry": 300}
 
 # Cost of the 2nd and 3rd special order, and of each 10% cut in the wait between them.
 const MORE_SPECIALS = [1500, 5000]
@@ -111,34 +123,34 @@ const CROPS = {
 
 # "b" is the building that makes it, "o" the amount produced
 const RECIPES = {
-	"feed_chicken": {"b": "mill", "l": 2, "t": 15, "o": 3, "in": {"wheat": 2, "corn": 1}},
-	"feed_cow": {"b": "mill", "l": 4, "t": 40, "o": 3, "in": {"corn": 2, "carrot": 1}},
-	"feed_sheep": {"b": "mill", "l": 6, "t": 60, "o": 3, "in": {"carrot": 2, "potato": 1}},
-	"bread": {"b": "bakery", "l": 2, "t": 30, "o": 1, "in": {"wheat": 3}},
-	"cornbread": {"b": "bakery", "l": 2, "t": 60, "o": 1, "in": {"corn": 2, "egg": 2}},
-	"muffin": {"b": "bakery", "l": 3, "t": 90, "o": 1, "in": {"carrot": 2, "wheat": 2, "egg": 1}},
-	"cream": {"b": "dairy", "l": 4, "t": 60, "o": 1, "in": {"milk": 1}},
-	"butter": {"b": "dairy", "l": 5, "t": 120, "o": 1, "in": {"milk": 2}},
-	"cheese": {"b": "dairy", "l": 6, "t": 180, "o": 1, "in": {"milk": 3}},
-	"sugar": {"b": "press", "l": 5, "t": 60, "o": 1, "in": {"cane": 2}},
-	"syrup": {"b": "press", "l": 6, "t": 120, "o": 1, "in": {"cane": 4}},
-	"fries": {"b": "kitchen", "l": 7, "t": 90, "o": 1, "in": {"potato": 3}},
-	"pie": {"b": "kitchen", "l": 7, "t": 180, "o": 1, "in": {"pumpkin": 2, "egg": 2, "sugar": 1}},
-	"cake": {"b": "kitchen", "l": 8, "t": 240, "o": 1, "in": {"strawberry": 3, "cream": 1, "sugar": 1}},
-	"scarf": {"b": "weaver", "l": 8, "t": 240, "o": 1, "in": {"wool": 2}},
-	"hat": {"b": "weaver", "l": 9, "t": 360, "o": 1, "in": {"wool": 3}},
-	"flour": {"b": "mill", "l": 14, "t": 40, "o": 1, "in": {"wheat": 3}},
-	"muffin_blue": {"b": "bakery", "l": 21, "t": 150, "o": 1, "in": {"blueberry": 2, "flour": 1, "egg": 1}},
-	"yogurt": {"b": "dairy", "l": 26, "t": 200, "o": 1, "in": {"milk": 2, "raspberry": 2}},
-	"juice_grape": {"b": "press", "l": 30, "t": 150, "o": 1, "in": {"grape": 3}},
-	"juice_orange": {"b": "press", "l": 28, "t": 150, "o": 1, "in": {"orange": 3}},
-	"pancake": {"b": "kitchen", "l": 15, "t": 210, "o": 1, "in": {"flour": 2, "egg": 2, "honey": 1}},
-	"sweater": {"b": "weaver", "l": 11, "t": 420, "o": 1, "in": {"wool": 4}},
-	"blanket": {"b": "weaver", "l": 13, "t": 540, "o": 1, "in": {"wool": 5}},
-	"jam_blue": {"b": "jam", "l": 20, "t": 240, "o": 1, "in": {"blueberry": 3, "sugar": 1}},
-	"jam_rasp": {"b": "jam", "l": 25, "t": 270, "o": 1, "in": {"raspberry": 3, "sugar": 1}},
-	"jam_apple": {"b": "jam", "l": 25, "t": 240, "o": 1, "in": {"apple": 3, "sugar": 1}},
-	"jam_cherry": {"b": "jam", "l": 30, "t": 300, "o": 1, "in": {"cherry": 3, "honey": 1}},
+	"feed_chicken": {"b": "mill", "l": 2, "t": 30, "o": 3, "in": {"wheat": 2, "corn": 1}},
+	"feed_cow": {"b": "mill", "l": 4, "t": 80, "o": 3, "in": {"corn": 2, "carrot": 1}},
+	"feed_sheep": {"b": "mill", "l": 6, "t": 120, "o": 3, "in": {"carrot": 2, "potato": 1}},
+	"bread": {"b": "bakery", "l": 2, "t": 60, "o": 1, "in": {"wheat": 3}},
+	"cornbread": {"b": "bakery", "l": 2, "t": 120, "o": 1, "in": {"corn": 2, "egg": 2}},
+	"muffin": {"b": "bakery", "l": 3, "t": 180, "o": 1, "in": {"carrot": 2, "wheat": 2, "egg": 1}},
+	"cream": {"b": "dairy", "l": 4, "t": 120, "o": 1, "in": {"milk": 1}},
+	"butter": {"b": "dairy", "l": 5, "t": 240, "o": 1, "in": {"milk": 2}},
+	"cheese": {"b": "dairy", "l": 6, "t": 360, "o": 1, "in": {"milk": 3}},
+	"sugar": {"b": "press", "l": 5, "t": 120, "o": 1, "in": {"cane": 2}},
+	"syrup": {"b": "press", "l": 6, "t": 240, "o": 1, "in": {"cane": 4}},
+	"fries": {"b": "kitchen", "l": 7, "t": 180, "o": 1, "in": {"potato": 3}},
+	"pie": {"b": "kitchen", "l": 7, "t": 360, "o": 1, "in": {"pumpkin": 2, "egg": 2, "sugar": 1}},
+	"cake": {"b": "kitchen", "l": 8, "t": 480, "o": 1, "in": {"strawberry": 3, "cream": 1, "sugar": 1}},
+	"scarf": {"b": "weaver", "l": 8, "t": 480, "o": 1, "in": {"wool": 2}},
+	"hat": {"b": "weaver", "l": 9, "t": 720, "o": 1, "in": {"wool": 3}},
+	"flour": {"b": "mill", "l": 14, "t": 80, "o": 1, "in": {"wheat": 3}},
+	"muffin_blue": {"b": "bakery", "l": 21, "t": 300, "o": 1, "in": {"blueberry": 2, "flour": 1, "egg": 1}},
+	"yogurt": {"b": "dairy", "l": 26, "t": 400, "o": 1, "in": {"milk": 2, "raspberry": 2}},
+	"juice_grape": {"b": "press", "l": 30, "t": 300, "o": 1, "in": {"grape": 3}},
+	"juice_orange": {"b": "press", "l": 28, "t": 300, "o": 1, "in": {"orange": 3}},
+	"pancake": {"b": "kitchen", "l": 15, "t": 420, "o": 1, "in": {"flour": 2, "egg": 2, "honey": 1}},
+	"sweater": {"b": "weaver", "l": 11, "t": 840, "o": 1, "in": {"wool": 4}},
+	"blanket": {"b": "weaver", "l": 13, "t": 1080, "o": 1, "in": {"wool": 5}},
+	"jam_blue": {"b": "jam", "l": 20, "t": 480, "o": 1, "in": {"blueberry": 3, "sugar": 1}},
+	"jam_rasp": {"b": "jam", "l": 25, "t": 540, "o": 1, "in": {"raspberry": 3, "sugar": 1}},
+	"jam_apple": {"b": "jam", "l": 25, "t": 480, "o": 1, "in": {"apple": 3, "sugar": 1}},
+	"jam_cherry": {"b": "jam", "l": 30, "t": 600, "o": 1, "in": {"cherry": 3, "honey": 1}},
 }
 
 # k: kind, z: footprint in tiles, l: unlock level, c: cost, m: max owned, cat: shop tab

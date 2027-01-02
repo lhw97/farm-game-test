@@ -385,10 +385,13 @@ func act(id, arg, at):
 		S.sfx("tap")
 	elif id == "pick_item":
 		pick_item = arg
-		pick_n = min(5, S.have(arg))
+		pick_n = min(10, S.have(arg))
 		S.sfx("tap")
 	elif id == "pick_n":
-		pick_n = clampi(pick_n + arg, 1, min(10, S.have(pick_item)))
+		pick_n = clampi(pick_n + arg, 1, min(S.stand_max(), S.have(pick_item)))
+		S.sfx("tap")
+	elif id == "pick_set":
+		pick_n = arg
 		S.sfx("tap")
 	elif id == "pick_mode":
 		pick_mode = arg
@@ -1188,7 +1191,7 @@ func draw_store():
 	bar(br, float(u) / cap, GOLD)
 	text(str(u) + " / " + str(cap), br.get_center(), 20, DARK, 1)
 	var cost = S.cap_cost(store_tab)
-	text("+100 space", r.position + Vector2(r.size.x - 178.0, 28), 22, DARK, 2)
+	text("+" + str(S.space_step(S.d["cap_ups"][store_tab])) + " space", r.position + Vector2(r.size.x - 178.0, 28), 22, DARK, 2)
 	button("store_up", null, Rect2(r.position + Vector2(r.size.x - 164.0, 0), Vector2(164, 52)), str(cost), GREEN, S.d["coins"] >= cost, "u_coin")
 	draw_items(r.position + Vector2(0, 74.0 + row), r.size.x, r.size.y - 82.0 - row - low, store_tab, "store_sel", store_sel)
 	var b = Rect2(r.position + Vector2(0, r.size.y - low), Vector2(r.size.x, low))
@@ -1260,9 +1263,9 @@ func draw_orders():
 		fw = 734.0
 		fh = 992.0
 	var r = frame("Orders", fw, fh)
-	var tabs = [["a", "Normal orders"], ["b", "Big orders " + str(D.BIG_ORDER) + "x"], ["s", "Special"]]
-	var tw = min(220.0, (r.size.x - 24.0) / 3.0)
-	for i in range(3):
+	var tabs = [["a", "Normal"], ["b", "Big " + str(D.BIG_ORDER) + "x"], ["c", "Bulk"], ["s", "Special"]]
+	var tw = min(220.0, (r.size.x - 36.0) / 4.0)
+	for i in range(4):
 		var tr = Rect2(r.position + Vector2(i * (tw + 12.0), 0), Vector2(tw, 54))
 		tab("order_tab", tabs[i][0], tr, tabs[i][1], order_tab == tabs[i][0])
 		if tabs[i][0] == "s" and S.specials_in("offer") > 0:
@@ -1274,6 +1277,8 @@ func draw_orders():
 	var first = 0
 	if order_tab == "b":
 		first = 6
+	elif order_tab == "c":
+		first = 12
 	for cell in range(6):
 		var i = first + cell
 		var c = Rect2(r.position + Vector2((cell % cols) * 346.0, 66.0 + int(cell / cols) * 260.0), Vector2(332, 248))
@@ -1282,10 +1287,12 @@ func draw_orders():
 			if i == S.d["orders"].size():
 				var cost = D.MORE_ORDERS[i - 6]
 				icon("u_orders", c.get_center() + Vector2(0, -56), 78)
-				text("One more big order", c.get_center() + Vector2(0, 8), 24, DARK, 1)
+				text("One more " + D.TIERS[S.order_size(i)].to_lower() + " order", c.get_center() + Vector2(0, 8), 24, DARK, 1)
 				button("more_orders", null, Rect2(c.position + Vector2(76, 172), Vector2(180, 56)), str(cost), GREEN, S.d["coins"] >= cost, "u_coin")
 			else:
 				icon("u_lock", c.get_center(), 54, Color(1, 1, 1, 0.5))
+				if i == 12:
+					text("Open all big orders first", c.get_center() + Vector2(0, 62), 20, Color("#8a5a10"), 1)
 			continue
 		var o = S.d["orders"][i]
 		var wait = o["at"] - S.now()
@@ -1307,13 +1314,14 @@ func draw_orders():
 		var k = o["need"].size()
 		var n = 0
 		for id in o["need"]:
-			var x = c.position.x + 166.0 + (n - (k - 1) / 2.0) * 100.0
+			var gap = min(100.0, 312.0 / k)
+			var x = c.position.x + 166.0 + (n - (k - 1) / 2.0) * gap
 			n += 1
-			icon("i_" + id, Vector2(x, c.position.y + 92.0), 70)
+			icon("i_" + id, Vector2(x, c.position.y + 92.0), min(70.0, gap - 10.0))
 			var col = RED
 			if S.have(id) >= o["need"][id]:
 				col = Color("#3f8a22")
-			text(str(S.have(id)) + "/" + str(o["need"][id]), Vector2(x, c.position.y + 148.0), 22, col, 1)
+			text_fit(str(S.have(id)) + "/" + str(o["need"][id]), Vector2(x, c.position.y + 148.0), 22, gap - 6.0, col, 1)
 		button("send", i, Rect2(c.position + Vector2(16, 178), Vector2(224, 54)), "Send", GREEN, ok)
 		var tr = Rect2(c.position + Vector2(254, 176), Vector2(62, 60))
 		box(tr, Color("#ead9b0"), 16)
@@ -1340,8 +1348,8 @@ func draw_special(r):
 		if i == own:
 			var cost = D.MORE_SPECIALS[i - 1]
 			icon("u_goldstar", c + Vector2(0, -80), 96)
-			text("One more special", c + Vector2(0, 10), 24, DARK, 1)
-			text("order at a time", c + Vector2(0, 42), 24, DARK, 1)
+			text("One more special:", c + Vector2(0, 10), 24, DARK, 1)
+			text(D.TIERS[i] + " size", c + Vector2(0, 42), 24, DARK, 1)
 			button("sp_more", null, Rect2(b.position + Vector2(66, 320), Vector2(200, 60)), str(cost), GREEN, S.d["coins"] >= cost, "u_coin")
 		else:
 			icon("u_lock", c, 60, Color(1, 1, 1, 0.5))
@@ -1381,6 +1389,7 @@ func draw_special_card(b, s):
 	else:
 		box(b, PAPER, 20, GOLD, 5)
 	if st == "wait":
+		text(D.TIERS[s["tier"]] + " special", c + Vector2(0, 60), 26, soft, 1)
 		icon("u_clock", c + Vector2(0, 150), 76)
 		text("Next one in", c + Vector2(0, 222), 24, DARK, 1)
 		text(fmt(s["at"] - S.now()), c + Vector2(0, 258), 28, DARK, 1)
@@ -1393,7 +1402,8 @@ func draw_special_card(b, s):
 		return
 	text(NAMES[s["who"]] + " needs help fast!", c + Vector2(0, 36), 23, DARK, 1)
 	if st == "offer":
-		icon("u_goldstar", c + Vector2(0, 118), 94.0 + sin(clock * 3.0) * 4.0)
+		text(D.TIERS[s["tier"]] + " special", c + Vector2(0, 68), 26, soft, 1)
+		icon("u_goldstar", c + Vector2(0, 130), 80.0 + sin(clock * 3.0) * 4.0)
 		text("About 5x the usual pay", c + Vector2(0, 196), 22, Color("#3f8a22"), 1)
 		text("Time limit: " + fmt(s["secs"]), c + Vector2(0, 232), 22, DARK, 1)
 		text("The list shows when", c + Vector2(0, 268), 18, soft, 1)
@@ -1409,17 +1419,18 @@ func draw_special_card(b, s):
 	var k = s["need"].size()
 	var n = 0
 	for id in s["need"]:
-		var x = c.x + (n - (k - 1) / 2.0) * 100.0
+		var gap = min(100.0, 312.0 / k)
+		var x = c.x + (n - (k - 1) / 2.0) * gap
 		n += 1
-		icon("i_" + id, Vector2(x, b.position.y + 156.0), 74)
+		icon("i_" + id, Vector2(x, b.position.y + 156.0), min(74.0, gap - 10.0))
 		var col = RED
 		if S.have(id) >= s["need"][id]:
 			col = Color("#3f8a22")
-		text(str(S.have(id)) + "/" + str(s["need"][id]), Vector2(x, b.position.y + 212.0), 23, col, 1)
+		text_fit(str(S.have(id)) + "/" + str(s["need"][id]), Vector2(x, b.position.y + 212.0), 23, gap - 6.0, col, 1)
 	icon("u_coin", c + Vector2(-112, 272), 38)
-	text(str(s["coins"]), c + Vector2(-88, 272), 26)
+	text_fit(str(s["coins"]), c + Vector2(-88, 272), 26, 104.0)
 	icon("u_star", c + Vector2(36, 272), 38)
-	text(str(s["xp"]), c + Vector2(60, 272), 26)
+	text_fit(str(s["xp"]), c + Vector2(60, 272), 26, 96.0)
 	button("sp_send", s["id"], go, "Send", GREEN, S.has_all(s["need"]))
 
 func draw_stand():
@@ -1569,46 +1580,59 @@ func draw_clerk():
 	button("keep", n + 1, Rect2(x + 228.0, y, 62, 58), "+", WOOD)
 	button("keep", n + 10, Rect2(x + 298.0, y, 74, 58), "+10", WOOD)
 
-func draw_pick(r):
-	if tall():
-		draw_pick_tall(r)
-		return
-	draw_items(r.position, r.size.x, r.size.y - 172.0, "", "pick_item", pick_item)
-	var b = Rect2(r.position + Vector2(0, r.size.y - 164.0), Vector2(r.size.x, 164))
-	box(b, PAPER, 20, Color("#dcc592"), 3)
-	button("pick_back", null, Rect2(b.position + Vector2(18, 92), Vector2(130, 54)), "Back", WOOD)
-	if pick_item == "":
-		text("Choose what to sell", b.get_center(), 26, DARK, 1)
-		return
-	pick_n = clampi(pick_n, 1, max(1, min(10, S.have(pick_item))))
-	icon("i_" + pick_item, b.position + Vector2(82, 46), 74)
-	button("pick_n", -1, Rect2(b.position + Vector2(176, 18), Vector2(62, 58)), "-", WOOD)
-	text(str(pick_n), b.position + Vector2(280, 47), 34, DARK, 1)
-	button("pick_n", 1, Rect2(b.position + Vector2(322, 18), Vector2(62, 58)), "+", WOOD)
-	text(D.ITEMS[pick_item]["n"], b.position + Vector2(280, 118), 22, DARK, 1)
-	for i in range(3):
-		tab("pick_mode", i, Rect2(b.position + Vector2(420.0 + i * 126.0, 20), Vector2(116, 54)), D.SALE[i][0], pick_mode == i)
-	text("Sells in about " + fmt(sale_time()), b.position + Vector2(604, 118), 22, Color("#8a5a10"), 1)
-	button("pick_ok", null, Rect2(b.position + Vector2(b.size.x - 208.0, 44), Vector2(188, 72)), str(sale_price()), GREEN, true, "u_coin")
+# Quick amounts: 10 to 50, and as many as possible.
+func draw_amounts(p, width):
+	var most = min(S.stand_max(), S.have(pick_item))
+	var list = D.BULK["sizes"]
+	var w = (width + 8.0) / (list.size() + 1.0) - 8.0
+	for i in range(list.size() + 1):
+		var c = Rect2(p + Vector2(i * (w + 8.0), 0), Vector2(w, 52))
+		if i == list.size():
+			button("pick_set", most, c, "Max", GOLD, pick_n != most)
+		elif list[i] > S.stand_max():
+			box(c, Color("#e3d3ae"), 16)
+			icon("u_lock", c.position + Vector2(w / 2.0 - 24.0, 26), 26, Color(1, 1, 1, 0.7))
+			text(str(list[i]), c.position + Vector2(w / 2.0 - 6.0, 26), 22, Color("#8a5a10"))
+		else:
+			button("pick_set", list[i], c, str(list[i]), GREEN, list[i] <= most)
 
-func draw_pick_tall(r):
-	draw_items(r.position, r.size.x, r.size.y - 278.0, "", "pick_item", pick_item)
-	var b = Rect2(r.position + Vector2(0, r.size.y - 270.0), Vector2(r.size.x, 270))
+func draw_pick(r):
+	var high = 226.0
+	if tall():
+		high = 380.0
+	draw_items(r.position, r.size.x, r.size.y - high - 8.0, "", "pick_item", pick_item)
+	var b = Rect2(r.position + Vector2(0, r.size.y - high), Vector2(r.size.x, high))
 	box(b, PAPER, 20, Color("#dcc592"), 3)
-	button("pick_back", null, Rect2(b.position + Vector2(18, 192), Vector2(150, 58)), "Back", WOOD)
+	button("pick_back", null, Rect2(b.position + Vector2(18, high - 74.0), Vector2(130, 56)), "Back", WOOD)
 	if pick_item == "":
-		text("Choose what to sell", b.get_center() - Vector2(0, 30), 26, DARK, 1)
+		text("Choose what to sell", b.get_center() - Vector2(0, 20), 26, DARK, 1)
 		return
-	pick_n = clampi(pick_n, 1, max(1, min(10, S.have(pick_item))))
-	icon("i_" + pick_item, b.position + Vector2(60, 50), 74)
-	text_fit(D.ITEMS[pick_item]["n"], b.position + Vector2(108, 50), 26, 300.0)
-	button("pick_n", -1, Rect2(b.end.x - 246.0, b.position.y + 20.0, 70, 58), "-", WOOD)
-	text(str(pick_n), Vector2(b.end.x - 132.0, b.position.y + 49.0), 34, DARK, 1)
-	button("pick_n", 1, Rect2(b.end.x - 88.0, b.position.y + 20.0, 70, 58), "+", WOOD)
-	for i in range(3):
-		tab("pick_mode", i, Rect2(b.position + Vector2(18.0 + i * 126.0, 106), Vector2(116, 58)), D.SALE[i][0], pick_mode == i)
-	text_fit("Sells in about " + fmt(sale_time()), b.position + Vector2(408, 135), 22, 256.0, Color("#8a5a10"))
-	button("pick_ok", null, Rect2(b.end.x - 218.0, b.position.y + 192.0, 200, 58), str(sale_price()), GREEN, true, "u_coin")
+	pick_n = clampi(pick_n, 1, max(1, min(S.stand_max(), S.have(pick_item))))
+	icon("i_" + pick_item, b.position + Vector2(54, 46), 70)
+	var ok = Rect2(b.end.x - 206.0, b.end.y - 78.0, 188, 62)
+	var x = 308.0
+	var y = 150.0
+	if tall():
+		text_fit(D.ITEMS[pick_item]["n"], b.position + Vector2(104, 46), 26, 270.0)
+		x = b.size.x - 280.0
+		draw_amounts(b.position + Vector2(18, 96), b.size.x - 36.0)
+		if not S.unlocked(D.BULK["l"]):
+			text("20 to 50 open at level " + str(D.BULK["l"]), b.position + Vector2(b.size.x / 2.0, 172), 20, Color("#8a5a10"), 1)
+		for i in range(3):
+			tab("pick_mode", i, Rect2(b.position + Vector2(18.0 + i * 126.0, 200), Vector2(116, 58)), D.SALE[i][0], pick_mode == i)
+		text_fit("Sells in about " + fmt(sale_time()), b.position + Vector2(408, 229), 22, 256.0, Color("#8a5a10"))
+	else:
+		text_fit(D.ITEMS[pick_item]["n"], b.position + Vector2(100, 46), 24, 190.0)
+		draw_amounts(b.position + Vector2(600, 20), b.size.x - 618.0)
+		if not S.unlocked(D.BULK["l"]):
+			text("20 to 50 open at level " + str(D.BULK["l"]), b.position + Vector2(600.0 + (b.size.x - 618.0) / 2.0, 96), 18, Color("#8a5a10"), 1)
+		for i in range(3):
+			tab("pick_mode", i, Rect2(b.position + Vector2(172.0 + i * 126.0, y), Vector2(116, 56)), D.SALE[i][0], pick_mode == i)
+		text_fit("Sells in about " + fmt(sale_time()), b.position + Vector2(562, y + 28.0), 22, 240.0, Color("#8a5a10"))
+	button("pick_n", -1, Rect2(b.position + Vector2(x, 18), Vector2(70, 58)), "-", WOOD)
+	text(str(pick_n), b.position + Vector2(x + 126.0, 47), 34, DARK, 1)
+	button("pick_n", 1, Rect2(b.position + Vector2(x + 182.0, 18), Vector2(70, 58)), "+", WOOD)
+	button("pick_ok", null, ok, str(sale_price()), GREEN, true, "u_coin")
 
 func draw_make():
 	var i = S.info(obj)

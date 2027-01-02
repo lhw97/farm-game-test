@@ -91,7 +91,7 @@ func new_game():
 	d = {
 		"v": 1, "coins": 100, "xp": 0, "level": 1, "vol": 0.8, "ui": 1.0,
 		"items": {"wheat": 4}, "cap": {"silo": 50, "barn": 50},
-		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0, "land": 0, "specials": [new_special(0.0)], "sp_fast": 0, "cap100": true,
+		"objs": [], "orders": [], "stand": [], "stats": {}, "goal": 0, "land": 0, "specials": [new_special(0.0)], "sp_fast": 0, "cap100": true, "cap_ups": {"silo": 0, "barn": 0},
 	}
 	var start = [["house", 5, 1], ["barn", 8, 1], ["silo", 11, 1], ["board", 14, 5], ["stand", 14, 9]]
 	for s in start:
@@ -168,6 +168,19 @@ func tidy():
 		d["cap100"] = true
 		for s in d["cap"]:
 			d["cap"][s] = 50 + int((d["cap"][s] - 50) / 25) * 100
+	# One time: past storage upgrades count with the new sizes, and never lose space.
+	if not d.has("cap_ups"):
+		d["cap_ups"] = {}
+		for s in d["cap"]:
+			var ups = int((d["cap"][s] - 50) / 100)
+			var size = 50
+			for i in range(ups):
+				size += space_step(i)
+			d["cap_ups"][s] = ups
+			d["cap"][s] = max(d["cap"][s], size)
+	for i in range(d["specials"].size()):
+		if not d["specials"][i].has("tier"):
+			d["specials"][i]["tier"] = i
 	if not d.has("land"):
 		d["land"] = 0
 	for o in d["orders"]:
@@ -394,14 +407,14 @@ func op_sp_new(id):
 	var i = special_by(id)
 	if i < 0 or special_state(d["specials"][i]) != "lost":
 		return false
-	d["specials"][i] = new_special(d["specials"][i]["end"] + special_wait(D.SPECIAL["retry"]))
+	d["specials"][i] = new_special(d["specials"][i]["end"] + special_wait(D.SPECIAL["retry"]), i)
 	touch()
 	return true
 
 func op_sp_more(n):
 	if d["specials"].size() != n or n > D.MORE_SPECIALS.size() or not pay(D.MORE_SPECIALS[n - 1]):
 		return false
-	d["specials"].append(new_special(0.0))
+	d["specials"].append(new_special(0.0, n))
 	return true
 
 # Orders that are already waiting get the shorter wait too.
@@ -524,6 +537,8 @@ func op_clerk(got, put):
 	return n
 
 func op_list(slot, id, n, price, secs):
+	if n > stand_max():
+		return false
 	return list_sale(slot, id, n, price, secs)
 
 func op_sale(slot, k):
@@ -942,13 +957,13 @@ func clerk_step():
 		var best = ""
 		var top = 0
 		for id in extra:
-			var coins = D.ITEMS[id]["p"] * min(10, extra[id])
+			var coins = D.ITEMS[id]["p"] * min(stand_max(), extra[id])
 			if coins > top:
 				top = coins
 				best = id
 		if best == "":
 			break
-		var n = min(10, extra[best])
+		var n = min(stand_max(), extra[best])
 		put.append([i, best, n])
 		extra[best] -= n
 		if extra[best] <= 0:
@@ -1125,26 +1140,43 @@ func source_ready(id):
 			return count(t) > 0
 	return false
 
-func make_order(slot):
-	var pool = orderable()
-	pool.shuffle()
-	var kinds = min(pool.size(), randi_range(1, min(3, 1 + int(d["level"] / 2))))
+# Amounts for an order. size: 0 normal, 1 big, 2 bulk. Returns [need, value, xp].
+func make_need(pool, kinds, size):
 	var need = {}
 	var value = 0
 	var xp = 0
-	for i in range(kinds):
+	for i in range(min(pool.size(), kinds)):
 		var id = pool[i]
 		var p = D.ITEMS[id]["p"]
 		var budget = randf_range(12.0, 24.0) + d["level"] * randf_range(5.0, 11.0)
 		var n = clampi(int(budget / p), 1, 12)
-		if d["level"] == 1:
-			n = 3 + slot
+		if size == 1:
+			n *= D.BIG_ORDER
+		elif size == 2:
+			n = clampi(int(budget * D.BULK_ORDER["times"] / p / 5) * 5, 5, D.BULK_ORDER["max"])
 		need[id] = n
 		value += n * p
 		xp += n * D.ITEMS[id]["xp"]
-	var o = {"need": need, "coins": int(value * randf_range(1.3, 1.6)) + 3, "xp": int(xp * 0.8) + 2, "at": 0.0, "who": randi_range(0, 11), "id": new_id()}
-	if slot >= ORDER_SLOTS:
-		make_big(o)
+	return [need, value, xp]
+
+# Places 1 to 6 get normal orders, 7 to 12 big ones and 13 to 18 bulk ones.
+func order_size(slot):
+	return int(slot / ORDER_SLOTS)
+
+func make_order(slot):
+	var pool = orderable()
+	pool.shuffle()
+	var size = order_size(slot)
+	var kinds = randi_range(1, min(3, 1 + int(d["level"] / 2)))
+	if size == 2:
+		kinds = D.BULK_ORDER["kinds"]
+	var m = make_need(pool, kinds, size)
+	if d["level"] == 1 and size == 0:
+		var id = pool[0]
+		m = [{id: 3 + slot}, (3 + slot) * D.ITEMS[id]["p"], (3 + slot) * D.ITEMS[id]["xp"]]
+	var o = {"need": m[0], "coins": int(m[1] * randf_range(1.3, 1.6)) + 3, "xp": int(m[2] * 0.8) + 2, "at": 0.0, "who": randi_range(0, 11), "id": new_id()}
+	if size > 0:
+		o["big"] = true
 	return o
 
 func make_big(o):
@@ -1184,9 +1216,10 @@ func orders_ready():
 
 # ---------- special timed order ----------
 
-func new_special(at):
-	var secs = 60 * randi_range(int(D.SPECIAL["min"] / 60), int(D.SPECIAL["max"] / 60))
-	return {"id": new_id(), "at": at, "secs": secs, "who": randi_range(0, 11)}
+# The 1st special order is normal, the 2nd big and the 3rd bulk.
+func new_special(at, tier = 0):
+	var m = D.SPECIAL["mins"][tier]
+	return {"id": new_id(), "at": at, "secs": 60 * randi_range(m[0], m[1]), "who": randi_range(0, 11), "tier": tier}
 
 # locked, wait, offer, run or lost
 func special_state(s):
@@ -1233,25 +1266,6 @@ func effort(id):
 			return effort(D.THINGS[t]["feed"]) + D.THINGS[t]["t"]
 	return 99999.0
 
-# A busy but reachable amount for the time limit.
-func special_amount(id, secs):
-	var work = secs * 0.6
-	if D.CROPS.has(id):
-		var rounds = max(1, int(work / D.CROPS[id]["t"]))
-		return clampi(int(rounds * count("field") * 0.6), 4, 24)
-	if D.RECIPES.has(id):
-		return clampi(1 + int((work - effort(id)) / D.RECIPES[id]["t"]), 1, 6)
-	var animals = 0
-	var time = 1.0
-	for o in d["objs"]:
-		if info(o).get("give", "") == id:
-			if info(o)["k"] == "pen":
-				animals += o["an"].size()
-			else:
-				animals += info(o)["y"]
-			time = float(info(o)["t"])
-	return clampi(int(animals * max(1, int((work - effort(id)) / time)) * 0.7), 1, 12)
-
 func start_special(s):
 	if special_state(s) != "offer":
 		return false
@@ -1260,18 +1274,13 @@ func start_special(s):
 		if effort(id) < s["secs"] * 0.6:
 			pool.append(id)
 	pool.shuffle()
-	var kinds = min(pool.size(), 2 + int(d["level"] >= 6))
-	var need = {}
-	var value = 0
-	var xp = 0
-	for i in range(kinds):
-		var n = special_amount(pool[i], s["secs"])
-		need[pool[i]] = n
-		value += n * D.ITEMS[pool[i]]["p"]
-		xp += n * D.ITEMS[pool[i]]["xp"]
-	s["need"] = need
-	s["coins"] = int(value * D.SPECIAL["coins"]) + 50 * d["level"]
-	s["xp"] = int(xp * D.SPECIAL["xp"]) + 5 * d["level"]
+	var kinds = 2 + int(d["level"] >= 6)
+	if s["tier"] == 2:
+		kinds = D.BULK_ORDER["kinds"]
+	var m = make_need(pool, kinds, s["tier"])
+	s["need"] = m[0]
+	s["coins"] = int(m[1] * D.SPECIAL["coins"]) + 50 * d["level"]
+	s["xp"] = int(m[2] * D.SPECIAL["xp"]) + 5 * d["level"]
 	s["end"] = now() + s["secs"]
 	touch()
 	return true
@@ -1282,13 +1291,19 @@ func send_special(i):
 		return false
 	for id in s["need"]:
 		take_item(id, s["need"][id])
-	d["specials"][i] = new_special(now() + special_wait(D.SPECIAL["rest"]))
+	d["specials"][i] = new_special(now() + special_wait(D.SPECIAL["rest"]), i)
 	earn(s["coins"])
 	stat("special")
 	add_xp(s["xp"])
 	return true
 
 # ---------- farm stand ----------
+
+# The most items in one sale.
+func stand_max():
+	if unlocked(D.BULK["l"]):
+		return D.BULK["sizes"][D.BULK["sizes"].size() - 1]
+	return D.BULK["sizes"][0]
 
 func sale_price(id, n, mode):
 	return max(1, int(round(D.ITEMS[id]["p"] * n * D.SALE[mode][1])))
@@ -1323,13 +1338,18 @@ func take_sale(slot):
 
 # ---------- storage ----------
 
+# Space added by upgrade number k, counted from 0.
+func space_step(k):
+	return D.SPACE[min(k, D.SPACE.size() - 1)]
+
 func cap_cost(s):
-	var k = int((d["cap"][s] - 50) / 100) + 1
+	var k = d["cap_ups"][s] + 1
 	return 50 * k * k
 
 func upgrade_cap(s):
 	if pay(cap_cost(s)):
-		d["cap"][s] += 100
+		d["cap"][s] += space_step(d["cap_ups"][s])
+		d["cap_ups"][s] += 1
 		return true
 	return false
 
